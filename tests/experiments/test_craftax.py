@@ -9,6 +9,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from carl.environment.craftax import CraftaxAdapter
@@ -80,16 +81,34 @@ def test_native_craftax_replays_inventory_rewards_and_episode_limit(adapter: Cra
     assert not any(step.terminated for step in path)
     assert [step.truncated for step in path] == [False, False, False, False, True]
 
-    restored = adapter.restore(path[1].snapshot)
-    for action, expected in zip(moves[2:], path[2:], strict=True):
-        replayed = adapter.step(restored, adapter.action_id(action))
-        restored = replayed.snapshot
-        assert adapter.snapshot_record(restored) == adapter.snapshot_record(expected.snapshot)
+    replay = adapter.replay(path[1].snapshot, map(adapter.action_id, moves[2:]))
+    for replayed, expected in zip(replay, path[2:], strict=True):
+        assert adapter.snapshot_record(replayed.snapshot) == adapter.snapshot_record(expected.snapshot)
         assert replayed.observation == expected.observation
         assert replayed.reward == expected.reward
         assert (replayed.terminated, replayed.truncated) == (expected.terminated, expected.truncated)
     with pytest.raises(ValueError, match="finished Craftax snapshot"):
-        adapter.step(restored, "NOOP")
+        list(adapter.replay(path[-1].snapshot, ["NOOP"]))
+
+
+def test_native_craftax_renders_the_player_centred_pixel_view(adapter: CraftaxAdapter) -> None:
+    start = adapter.stage(adapter.reset(6), tiles={"RIGHT": "TREE"}, facing="RIGHT")
+    snapshot_id = adapter.fingerprint(start)
+    renderer = import_module("craftax.renderer")
+    size = renderer.BLOCK_PIXEL_SIZE_IMG
+    expected = np.asarray(renderer.render_craftax_pixels(start._state, size), dtype=np.uint8)  # pylint: disable=protected-access
+    image = adapter.render_view(start)
+    height, width = renderer.OBS_DIM
+    assert image.shape == (height * size, width * size, 3)
+    assert image.dtype == np.uint8
+    np.testing.assert_array_equal(image, expected[: height * size])
+    assert adapter.fingerprint(start) == snapshot_id
+
+    after = adapter.step(start, "DO").snapshot
+    assert adapter.observe(after)["inventory"]["wood"] == 1
+    assert not np.array_equal(image, adapter.render_view(after))
+    with pytest.raises(ValueError, match="block pixel size"):
+        adapter.render_view(start, block_pixel_size=8)
 
 
 def test_native_craftax_death_terminates_before_the_episode_limit(adapter: CraftaxAdapter) -> None:

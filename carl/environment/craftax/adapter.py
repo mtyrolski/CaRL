@@ -1,13 +1,14 @@
 """Pure snapshot transitions for the pinned, non-auto-reset Craftax environment."""
 
 import hashlib
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from importlib import import_module, metadata
 from typing import Any, Final
 
 import numpy as np
+from numpy.typing import NDArray
 
 
 CRAFTAX_VERSION: Final = "1.1.0"
@@ -199,6 +200,27 @@ class CraftaxAdapter:
             "energy": int(native.player_energy), "mana": int(native.player_mana),
             "sleeping": bool(native.is_sleeping), "resting": bool(native.is_resting),
         }
+
+    def render_view(self, snapshot: CraftaxSnapshot, *, block_pixel_size: int = 16) -> NDArray[np.uint8]:
+        """Draw the native player-centred terrain and sprites as an RGB array."""
+        snapshot = self.restore(snapshot)
+        with self._jax.default_device(self._cpu):
+            renderer = import_module("craftax.renderer")
+            if not isinstance(block_pixel_size, int) or block_pixel_size not in renderer.TEXTURES:
+                sizes = ", ".join(map(str, sorted(renderer.TEXTURES)))
+                raise ValueError(f"Craftax block pixel size must be one of {sizes}")
+            pixels = renderer.render_craftax_pixels(snapshot._state, block_pixel_size)
+        return np.asarray(pixels[: self._size[0] * block_pixel_size], dtype=np.uint8)
+
+    def replay(
+        self, snapshot: CraftaxSnapshot, actions: Iterable[str | int],
+    ) -> Iterator[CraftaxTransition]:
+        """Replay actions from a checkpoint, yielding each complete native transition."""
+        current = self.restore(snapshot)
+        for action in actions:
+            transition = self.step(current, action)
+            yield transition
+            current = transition.snapshot
 
     def stage(
         self, snapshot: CraftaxSnapshot, *, inventory: Mapping[str, int] | None = None,
