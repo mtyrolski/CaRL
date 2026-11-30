@@ -58,6 +58,27 @@ def test_missing_config_does_not_create_a_new_ledger(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("*.sqlite3"))
 
 
+def test_temporary_admission_shares_exposure_without_lowering_the_campaign(ledger: CampaignLedger, tmp_path: Path) -> None:
+    config = tmp_path / "budget.json"
+    limited = CampaignLedger(config, admission_limit_usd="0.75")
+    first = limited.reserve("policy_validation", "responses", payload(), "first")
+    with pytest.raises(CampaignLimitExceeded):
+        CampaignLedger(config, admission_limit_usd="0.75").reserve("policy_validation", "responses", payload(), "second")
+    assert limited.summary()["effective_limit_usd"] == 40
+    limited.mark_unknown(first)
+    with pytest.raises(CampaignLimitExceeded):
+        limited.reserve("policy_validation", "responses", payload(), "second")
+    ledger.reserve("policy_validation", "responses", payload(), "second")
+
+
+def test_a_settled_request_without_its_cache_cannot_dispatch_again(ledger: CampaignLedger) -> None:
+    request = payload()
+    reservation = ledger.reserve("policy_validation", "responses", request, "missing-cache", protect_request=True)
+    assert ledger.settle(reservation, {"input_tokens": 6, "output_tokens": 2, "input_tokens_details": {"cached_tokens": 0}}, request)
+    with pytest.raises(CampaignLimitExceeded, match="cache recovery"):
+        ledger.reserve("policy_validation", "responses", request, "missing-cache", protect_request=True)
+
+
 def test_copied_config_retains_unknown_reservations_and_rejects_changes(
     ledger: CampaignLedger, tmp_path: Path
 ) -> None:

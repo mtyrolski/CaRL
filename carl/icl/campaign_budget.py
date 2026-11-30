@@ -205,16 +205,24 @@ class CampaignLedger:
     input caps refer to the provider's maximum, per text for Embeddings.
     """
 
-    def __init__(self, config_path: Path = CONFIG_PATH) -> None:
+    def __init__(self, config_path: Path = CONFIG_PATH, *, limit_file: Path | None = None,
+                 admission_limit_usd: str | None = None) -> None:
         raw = config_path.read_bytes()
         self.config = json.loads(raw)
         self.config_hash = hashlib.sha256(raw).hexdigest()
         self.limit = _nanos(_rate(self.config["limit_usd"]))
         external_limit = os.environ.get("CARL_CAMPAIGN_MAX_USD")
-        dotenv_limit = dotenv_values(ROOT / ".env").get("CARL_CAMPAIGN_MAX_USD")
+        # An explicitly authorised campaign can carry its own limit file.
+        # The repository-wide ceiling still applies to callers using the default.
+        dotenv_limit = dotenv_values(limit_file if limit_file is not None else ROOT / ".env").get("CARL_CAMPAIGN_MAX_USD")
+        if limit_file is not None and dotenv_limit is None:
+            raise ValueError("The campaign limit file must define CARL_CAMPAIGN_MAX_USD")
         requested = [self.limit]
         requested.extend(_nanos(_rate(value)) for value in (external_limit, dotenv_limit) if value is not None)
         self.requested_limit = min(requested)
+        # A phase may hold part of the existing campaign allowance in reserve.
+        # This ceiling is checked on admission without changing the permanent ledger limit.
+        self.admission_limit = None if admission_limit_usd is None else _nanos(_rate(admission_limit_usd))
         self.stages = {name: _nanos(_rate(value)) for name, value in self.config["stage_limits_usd"].items()}
         if sum(self.stages.values()) > self.limit:
             raise ValueError("Campaign stage allocations exceed campaign budget")
@@ -313,15 +321,16 @@ class CampaignLedger:
         with self._transaction() as db:
             db.execute("BEGIN IMMEDIATE")
             if protect_request and db.execute(
-                "SELECT 1 FROM attempts WHERE provider=? AND endpoint=? AND request_hash=? "
-                "AND status IN (?,?) LIMIT 1",
-                (provider, endpoint, digest, _ReservationStatus.RESERVED, _ReservationStatus.UNKNOWN),
+                "SELECT 1 FROM attempts WHERE provider=? AND endpoint=? AND request_hash=? LIMIT 1",
+                (provider, endpoint, digest),
             ).fetchone():
-                raise CampaignLimitExceeded("An earlier physical attempt requires reconciliation")
+                raise CampaignLimitExceeded("An earlier physical attempt requires reconciliation or cache recovery")
             charged = "COALESCE(charged_nanos, reserved_nanos)"
             overall = int(db.execute(f"SELECT COALESCE(SUM({charged}),0) FROM attempts").fetchone()[0])
             subtotal = int(db.execute(f"SELECT COALESCE(SUM({charged}),0) FROM attempts WHERE stage=?", (stage,)).fetchone()[0])
             effective = int(db.execute("SELECT value FROM metadata WHERE key='effective_limit_nanos'").fetchone()[0])
+            if self.admission_limit is not None:
+                effective = min(effective, self.admission_limit)
             if overall + reserved > effective or subtotal + reserved > self.stages[stage]:
                 raise CampaignLimitExceeded("Campaign or stage budget would be exceeded")
             db.execute("INSERT INTO attempts(id,stage,tag,endpoint,model,request_hash,reserved_nanos,status,provider,payload_hash) "

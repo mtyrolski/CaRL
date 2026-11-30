@@ -16,6 +16,7 @@ from carl.icl.responses import is_token_count
 from carl.icl.types import COMPONENT_ROLES
 
 if TYPE_CHECKING:
+    from carl.icl.campaign_budget import CampaignLedger
     from carl.icl.config import ModelSettings
 
 TOKENIZER = "o200k_base"
@@ -58,6 +59,8 @@ class ExperimentAPI(CachedOpenAI):
         self, cache_dir: str | Path, provider: str, limits: Limits, client: Any = None,
         *, encoding: Any = None, transport: "ModelSettings | None" = None,
         client_factory: ClientFactory | None = None, preview_only: bool = False,
+        ledger: "CampaignLedger | None" = None,
+        meter_replay: bool = True,
     ) -> None:
         super().__init__(
             cache_dir,
@@ -69,6 +72,8 @@ class ExperimentAPI(CachedOpenAI):
             transport=transport,
             client_factory=client_factory,
             preview_only=preview_only,
+            ledger=ledger,
+            meter_replay=meter_replay,
         )
         self.limits = limits
         self.encoding = encoding
