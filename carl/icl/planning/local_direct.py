@@ -2,12 +2,13 @@
 
 import json
 import time
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
+from carl.icl.api import BudgetExceeded, RequestFailed
 from carl.icl.boards import to_rows
 from carl.icl.config import LocalModelSettings
 from carl.icl.data_sources.sokoban import environment
@@ -29,6 +30,17 @@ SOKOBAN_RULES = (
     "Rows increase DOWN and columns increase RIGHT. # is a wall, $ a box, * a box on a goal, . an empty goal, "
     "@ the player and + the player on a goal. Move into an adjacent box to push it one square if the far square is free."
 )
+
+ACTION_BATCH_SIZES = (1, 4)
+
+
+def describe_batch_size(batch_size: int) -> str:
+    """Describe the allowed number of actions consistently across prompts and validation."""
+    if type(batch_size) is not int or batch_size not in ACTION_BATCH_SIZES:
+        raise ValueError("Batch size must be 1 or 4")
+    return "exactly one action" if batch_size == 1 else "one to four actions"
+
+
 @dataclass(frozen=True)
 class DirectLimits:
     """Limits on primitive execution and local controller calls."""
@@ -40,11 +52,13 @@ class DirectLimits:
     output_tokens: int = 96
     context_limit: int = 1024
     wall_seconds: float = 60.0
+    batch_size: int = 4
 
     def __post_init__(self) -> None:
         if min(self.decisions, self.primitive_actions, self.native_ticks, self.history,
                self.output_tokens, self.context_limit, self.wall_seconds) <= 0:
             raise ValueError("Direct limits must be positive")
+        describe_batch_size(self.batch_size)
 
 
 @dataclass(frozen=True)
@@ -66,6 +80,8 @@ class TaskStatus(NamedTuple):
 class DirectReason(StrEnum):
     DECISION_LIMIT = "decision_limit"
     WALL_LIMIT = "wall_limit"
+    INFERENCE_LIMIT = "inference_limit"
+    REQUEST_FAILED = "request_failed"
     RUNTIME_ERROR = "runtime_error"
     INVALID_RESPONSE = "invalid_response"
     PRESERVATION_VIOLATED = "preservation_violated"
@@ -92,6 +108,13 @@ class DirectDomain(Protocol):
     def check(self) -> tuple[bool | None, bool | None]: ...
     def loop_key(self) -> Hashable: ...
     def step(self, action: str) -> DirectStep: ...
+
+
+class DirectRole(Protocol):
+    def complete_chat(
+        self, messages: Sequence[dict[str, str]], *, output_tokens: int, context_limit: int,
+        on_payload: Callable[[JSONObject], None] | None = None,
+    ) -> tuple[str, int, int]: ...
 
 
 def _all(values: list[bool | None]) -> bool | None:
@@ -150,23 +173,33 @@ class SokobanDirect:
                           self.env.is_solved(board))
 
 
-def parse_batch(text: str, action_names: tuple[str, ...]) -> tuple[list[str], str | None]:
-    """Parse one bounded JSON batch. Accept an outer JSON fence and named actions."""
+def parse_batch(
+    text: str, action_names: tuple[str, ...], *, batch_size: int = 4, strict: bool = False,
+) -> tuple[list[str], str | None]:
+    """Parse a bounded batch. The legacy format also accepts a fence, named actions and an intent."""
+    count_description = describe_batch_size(batch_size)
     value = text.strip()
-    if value.startswith("```json\n") and value.endswith("```"):
+    if not strict and value.startswith("```json\n") and value.endswith("```"):
         value = value[len("```json\n"):-3].strip()
     payload = parse_json(value)
-    if not isinstance(payload, dict) or set(payload) - {"actions", "intent"}:
-        raise ValueError("Expected one JSON object with actions and optional intent")
+    allowed_fields = {"actions"} if strict else {"actions", "intent"}
+    if not isinstance(payload, dict) or set(payload) - allowed_fields:
+        raise ValueError("Expected one JSON object with only actions" if strict
+                         else "Expected one JSON object with actions and optional intent")
     actions = payload.get("actions")
-    if not isinstance(actions, list) or not 1 <= len(actions) <= 4:
-        raise ValueError("Expected one to four actions")
+    if not isinstance(actions, list) or not 1 <= len(actions) <= batch_size:
+        raise ValueError(f"Expected {count_description}")
     names = []
     for action in actions:
-        name = action["name"] if isinstance(action, dict) and set(action) == {"name"} else action
-        if not isinstance(name, str) or name.upper() not in action_names:
+        name = action
+        if not strict:
+            if isinstance(action, dict) and set(action) == {"name"}:
+                name = action["name"]
+            if isinstance(name, str):
+                name = name.upper()
+        if not isinstance(name, str) or name not in action_names:
             raise ValueError("Action outside the supplied vocabulary")
-        names.append(name.upper())
+        names.append(name)
     intent = payload.get("intent")
     if intent is not None and not isinstance(intent, str):
         raise ValueError("Intent must be short text")
@@ -195,7 +228,9 @@ def load_direct_controller(path: Path) -> tuple[LocalRoleModel, JSONObject]:
 
 
 def run_direct(
-    role: LocalRoleModel, domain: DirectDomain, public_task: JSONObject, limits: DirectLimits,
+    role: DirectRole, domain: DirectDomain, public_task: JSONObject, limits: DirectLimits,
+    *, render_messages: Callable[[JSONObject], list[dict[str, str]]] | None = None,
+    strict_actions: bool = False,
 ) -> JSONObject:
     """Record the exact model call, applied actions and interrupted suffix for each decision."""
     if domain.check() != (False, True):
@@ -216,8 +251,14 @@ def run_direct(
             "observation": domain.observe(), "public_task": public_task, "action_names": domain.action_names,
             "history": memory[-limits.history:], "previous_intent": own_intent, "feedback": feedback,
         }
-        messages = [{"role": "system", "content": SYSTEM + "\n" + domain.rules},
-                    {"role": "user", "content": json.dumps(query, separators=(",", ":"), ensure_ascii=False)}]
+        if render_messages is None:
+            messages = [
+                {"role": "system", "content": SYSTEM + "\n" + domain.rules},
+                {"role": "user", "content": json.dumps(query, separators=(",", ":"), ensure_ascii=False)},
+            ]
+        else:
+            query["previous_interrupt"] = decisions[-1].get("interrupt") if decisions else None
+            messages = render_messages(query)
         payload: JSONObject = {}
         decision: JSONObject = {"query": query, "payload": payload, "steps": []}
         decisions.append(decision)
@@ -226,6 +267,11 @@ def run_direct(
             raw, inputs, outputs = role.complete_chat(
                 messages, output_tokens=limits.output_tokens, context_limit=limits.context_limit, on_payload=payload.update,
             )
+        except (BudgetExceeded, RequestFailed) as error:
+            errors += 1
+            stop = DirectReason.INFERENCE_LIMIT if isinstance(error, BudgetExceeded) else DirectReason.REQUEST_FAILED
+            decision.update(error=str(error), latency_seconds=time.perf_counter() - call_start)
+            break
         except (OSError, RuntimeError, ValueError) as error:
             errors += 1
             stop = DirectReason.RUNTIME_ERROR
@@ -233,7 +279,7 @@ def run_direct(
             break
         decision.update(response=raw, input_tokens=inputs, output_tokens=outputs, latency_seconds=time.perf_counter() - call_start)
         try:
-            actions, own_intent = parse_batch(raw, domain.action_names)
+            actions, own_intent = parse_batch(raw, domain.action_names, batch_size=limits.batch_size, strict=strict_actions)
         except (TypeError, ValueError) as error:
             errors += 1
             feedback = "Previous response had invalid action JSON. Use the requested format and names."

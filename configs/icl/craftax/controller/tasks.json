@@ -1,0 +1,57 @@
+{
+  "version": "craftax-controller-tasks-v1",
+  "base_manifest": "configs/icl/craftax/tasks.json",
+  "cases": [
+    {
+      "id": "collect-wood-prepared",
+      "base_task": "collect-wood",
+      "start": "prepared",
+      "map_size": 16,
+      "cap": 6,
+      "instruction": "Obtain at least one wood. Use the visible tree and check the wood count."
+    },
+    {
+      "id": "craft-wood-pickaxe-prepared",
+      "base_task": "craft-wood-pickaxe",
+      "start": "prepared",
+      "map_size": 16,
+      "cap": 6,
+      "instruction": "Craft a wooden pickaxe at the nearby crafting table. Keep at least one wood in your inventory throughout."
+    },
+    {
+      "id": "mine-stone-prepared",
+      "base_task": "mine-stone",
+      "start": "prepared",
+      "map_size": 16,
+      "cap": 6,
+      "instruction": "Mine at least one stone. Keep a pickaxe of tier 1 or better throughout."
+    },
+    {
+      "id": "craft-stone-pickaxe-prepared",
+      "base_task": "craft-stone-pickaxe",
+      "start": "prepared",
+      "map_size": 16,
+      "cap": 6,
+      "instruction": "Craft a stone pickaxe at the nearby crafting table. Keep at least one wood throughout."
+    },
+    {
+      "id": "wood-to-stone-pickaxe-prepared",
+      "base_task": "wood-to-stone-pickaxe",
+      "start": "prepared",
+      "map_size": 16,
+      "cap": 12,
+      "instruction": "Build up to three wood, craft a wooden pickaxe, mine one stone, and craft a stone pickaxe, in that order. Use the existing crafting table. Keep at least one wood throughout and finish with a stone pickaxe."
+    },
+    {
+      "id": "wood-to-stone-pickaxe-reset",
+      "base_task": "wood-to-stone-pickaxe",
+      "start": "reset",
+      "map_size": 64,
+      "cap": 48,
+      "seeds": [3673338771, 646828667],
+      "seed_derivation": "uint32(first 8 hex digits of sha256(UTF-8 'carl-craftax-icl-natural-v1:<ordinal>')) for ordinal 0 and 1",
+      "wood_milestone": 5,
+      "instruction": "Start with the empty inventory of a normal reset. Gather at least five wood. Place a crafting table on a clear tile, then craft a wooden pickaxe. Mine at least one stone with the wooden pickaxe, then return to a table and craft a stone pickaxe. Finish with at least one wood. Follow those milestones in order."
+    }
+  ]
+}

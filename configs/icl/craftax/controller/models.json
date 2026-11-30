@@ -1,0 +1,17 @@
+{
+  "version": "craftax-controller-routes-v1",
+  "routes": {
+    "terra": {"provider": "openai", "api": "responses", "model": "gpt-6.1-terra", "reasoning_effort": "low", "response_format": "json_schema"},
+    "luna": {"provider": "openai", "api": "responses", "model": "gpt-6-luna", "reasoning_effort": "low", "response_format": "json_schema"}
+  },
+  "limits": {
+    "max_input_tokens": 16000,
+    "max_total_input_tokens": 768000,
+    "max_output_tokens": 12288,
+    "wall_seconds": 180,
+    "timeout_seconds": 30
+  },
+  "max_output_tokens_per_decision": 256,
+  "history": 6,
+  "context_limit": 4096
+}
