@@ -1,0 +1,4 @@
+{
+  "sokoban": "Move the player up, down, left, or right. Walls block movement. Push boxes one square when the square beyond is free; boxes cannot be pulled. Solve the puzzle by putting every box on a goal. Plan pushes to avoid trapping boxes against walls or in corners without goals.",
+  "craftax": "Use the observation to decide actions that progress toward defeating the final boss while keeping the player alive. Gather resources, craft useful equipment, manage health, food and drink, fight enemies when prepared, and navigate to useful locations. Use the actual environment's available actions and current state."
+}

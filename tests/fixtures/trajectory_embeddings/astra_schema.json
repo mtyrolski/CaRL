@@ -1,0 +1,54 @@
+{
+  "description": "Synthetic schema fixture for adapter tests; not an experimental Craftax run or game image.",
+  "meta": {
+    "id": "craftax-win",
+    "game": "craftax",
+    "title": "Adapter schema fixture",
+    "n": 3,
+    "chunk": 2,
+    "dec_ticks": [0, 0, 8],
+    "dec_floors": [0, 0, 0],
+    "markers": [{"i": 0, "label": "Fixture start"}, {"i": 2, "label": "Fixture milestone"}],
+    "fps": 8,
+    "video": "media/craftax-win.mp4"
+  },
+  "chunks": [
+    [
+      {
+        "d": 1,
+        "tick": 0,
+        "floor": 0,
+        "obs": "↑♣\n··\n\nSchema fixture observation, not an actual game.",
+        "intent": "Inspect the nearby tree.",
+        "memory": "Fixture note.",
+        "tool": "think",
+        "actions": [],
+        "executed": [],
+        "effort": "max"
+      },
+      {
+        "d": 2,
+        "tick": 0,
+        "floor": 0,
+        "obs": "↑♣\n··\n\nThe same fixture tick after thinking.",
+        "intent": null,
+        "tool": "act",
+        "actions": ["DO"],
+        "executed": ["DO"],
+        "effort": "medium"
+      }
+    ],
+    [
+      {
+        "d": 3,
+        "tick": 8,
+        "floor": 0,
+        "obs": "↑·\n··\n\nA later schema fixture observation.",
+        "intent": "Inspect the open tile.",
+        "tool": "act",
+        "actions": ["MOVE_RIGHT"],
+        "executed": ["MOVE_RIGHT"]
+      }
+    ]
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "trajectories": [
+    {
+      "domain": "sokoban",
+      "trajectory_id": "example-push-right",
+      "instruction": "Push the box to the goal on the right.",
+      "steps": [
+        {
+          "step": 0,
+          "state": [
+            "#######",
+            "#@-$-.#",
+            "#-----#",
+            "#######"
+          ]
+        },
+        {
+          "step": 1,
+          "state": [
+            "#######",
+            "#-@$-.#",
+            "#-----#",
+            "#######"
+          ]
+        },
+        {
+          "step": 2,
+          "state": [
+            "#######",
+            "#--@$.#",
+            "#-----#",
+            "#######"
+          ]
+        },
+        {
+          "step": 3,
+          "state": [
+            "#######",
+            "#---@*#",
+            "#-----#",
+            "#######"
+          ]
+        }
+      ]
+    }
+  ]
+}

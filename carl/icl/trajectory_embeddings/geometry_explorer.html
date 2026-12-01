@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trajectory geometry</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #11171b;
+      --surface: #192228;
+      --plot: #131c22;
+      --deep: #10191e;
+      --line: #33434a;
+      --line-muted: #29373e;
+      --text: #ebf1ef;
+      --muted: #b0bfbe;
+      --mint: #a9dec9;
+      --purple: #c9b9f4;
+      --amber: #ebc88e;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: "SFMono-Regular", Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: var(--background); color: var(--text); font: 15px/1.53 var(--sans); }
+    main { width: min(100% - 48px, 1360px); margin: 0 auto; padding: 46px 0 42px; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(2.35rem, 5vw, 4.65rem); line-height: 1.04; letter-spacing: -.05em; }
+    header p { margin-top: 13px; max-width: 62ch; font-size: 1.02rem; color: var(--muted); }
+    .filters { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(180px, 1.45fr) minmax(170px, 1.45fr) minmax(110px, .7fr); gap: 12px; margin: 25px 0 16px; }
+    label { color: var(--muted); display: grid; gap: 4px; min-width: 0; font-size: .83rem; font-weight: 650; }
+    select, button { appearance: none; font: inherit; color: var(--text); border: 1px solid #485c65; background: #222f38; border-radius: 9px; }
+    select { width: 100%; padding: 8px 26px 8px 10px; height: 45px; text-overflow: ellipsis; font-weight: 650; }
+    .select { position: relative; }
+    .select::after { content: ''; pointer-events: none; position: absolute; width: 8px; height: 8px; border-bottom: 1.5px solid var(--mint); border-right: 1.5px solid var(--mint); transform: rotate(45deg); right: 12px; bottom: 20px; }
+    .workspace { display: grid; grid-template-columns: minmax(0, 3.2fr) minmax(248px, 1fr); align-items: start; gap: 14px; }
+    .panel { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 15px; }
+    .chart-header { padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .chart-header h2, aside h2 { font-size: 1.11rem; }
+    .chart-header p { color: var(--muted); font-size: .83rem; }
+    button { min-height: 44px; padding: 8px 12px; cursor: pointer; }
+    button:hover, button[aria-pressed="true"] { background: #2e444a; border-color: #709388; }
+    button:disabled { opacity: .48; cursor: default; }
+    button:focus-visible, select:focus-visible, a:focus-visible, input:focus-visible, #plot:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
+    #plot { background: var(--plot); height: clamp(320px, 43vw, 505px); border-block: 1px solid var(--line-muted); position: relative; }
+    #plot:focus-visible { outline-offset: -3px; }
+    #plot svg { width: 100%; height: 100%; overflow: hidden; display: block; }
+    .grid-line { stroke: #2e3e4a; stroke-width: 1; }
+    .grid-border { fill: none; stroke: #536470; stroke-width: 1; }
+    .axis-tick { fill: #b9c9cc; font: 11px var(--mono); }
+    .axis-label { fill: #cdd8d8; font: 12px var(--sans); font-weight: 650; }
+    .legend { padding: 11px 16px 3px; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; color: var(--muted); font-size: .79rem; }
+    .legend span { white-space: nowrap; }
+    .ramp { display: inline-block; vertical-align: middle; margin-inline: 5px; width: 62px; height: 6px; border-radius: 8px; background: linear-gradient(to right, #407cc3, #398fa0, #548864, #b07823); }
+    .mark { font-weight: 800; font-family: var(--mono); font-size: 1rem; margin-right: 2px; }
+    .progress { color: var(--amber); }
+    .intent { color: var(--purple); }
+    .achievement { color: var(--mint); }
+    .timeline { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: 9px; padding: 12px 16px 14px; }
+    #timeline { margin: 0; width: 100%; min-height: 28px; accent-color: var(--mint); cursor: pointer; }
+    #timeline-label { overflow: hidden; font-family: var(--mono); font-size: .76rem; white-space: nowrap; text-overflow: ellipsis; font-weight: 400; }
+    aside { padding: 15px 16px 4px; }
+    .point-heading { border-bottom: 1px solid var(--line); margin-bottom: 5px; padding-bottom: 10px; }
+    #current-step { font-size: clamp(1.7rem, 3vw, 2.45rem); font-variant-numeric: tabular-nums; color: var(--mint); letter-spacing: -.04em; font-weight: 760; line-height: 1.11; margin-top: 3px; }
+    #current-context { color: var(--muted); font-size: .82rem; margin-top: 4px; overflow-wrap: anywhere; }
+    dl { margin: 0; }
+    dl > div { border-bottom: 1px solid var(--line-muted); padding: 7px 0; display: grid; grid-template-columns: minmax(93px, .93fr) minmax(0, 1.20fr); gap: 8px; }
+    dl > div:last-child { border-bottom: 0; }
+    dt { color: var(--muted); font-size: .8rem; }
+    dd { margin: 0; color: var(--text); font-size: .81rem; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+    .downloads { padding-top: 13px; display: flex; flex-wrap: wrap; column-gap: 15px; row-gap: 5px; align-items: center; font-size: .88rem; }
+    .downloads a { color: var(--mint); text-underline-offset: .20em; }
+    footer { color: var(--muted); margin-top: 8px; font-size: .81rem; max-width: 84ch; }
+    @media (max-width: 880px) {
+      main { width: min(100% - 30px, 1360px); padding-top: 29px; }
+      .filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+      dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 13px; }
+    }
+    @media (max-width: 460px) {
+      main { width: calc(100% - 22px); }
+      .filters { gap: 7px; }
+      .legend { gap: 3px 11px; }
+      dl { grid-template-columns: minmax(0, 1fr); }
+      dt, dd { font-size: .88rem; }
+      #axis-mode, .timeline button { font-size: .83rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Trajectory geometry</h1>
+      <p>Follow an episode through an embedding space and compare observation windows projected onto the same axes.</p>
+    </header>
+    <div class="filters" aria-label="Trajectory filters">
+      <label class="select">Model<select id="model"></select></label>
+      <label class="select">Episode<select id="episode"></select></label>
+      <label class="select">Condition<select id="condition"></select></label>
+      <label class="select">History<select id="horizon"></select></label>
+    </div>
+    <div class="workspace">
+      <section class="panel" aria-labelledby="chart-title">
+        <div class="chart-header">
+          <div><h2 id="chart-title">Projected trajectory</h2><p id="status"></p></div>
+          <button id="axis-mode" type="button" aria-pressed="false" title="Switch between common model limits and limits of the selected trajectory">Fit to view</button>
+        </div>
+        <div id="plot" tabindex="0" role="group" aria-label="PCA plot. Use Left and Right to step through points, Home for the first point and End for the last point.">
+          <svg id="svg" aria-hidden="true"></svg>
+        </div>
+        <div class="legend" aria-label="Plot legend">
+          <span>Early<i class="ramp" aria-hidden="true"></i>Late</span>
+          <span><b class="mark progress" aria-hidden="true">△</b> Progress improved</span>
+          <span><b class="mark intent" aria-hidden="true">◇</b> Intent boundary</span>
+          <span><b class="mark achievement" aria-hidden="true">☆</b> Achievement / observed goal</span>
+        </div>
+        <div class="timeline">
+          <button id="previous" type="button" aria-label="Previous recorded point">Previous</button>
+          <label><output id="timeline-label" for="timeline">Point</output><input id="timeline" type="range" min="0" max="0" step="1" aria-label="Recorded point"></label>
+          <button id="next" type="button" aria-label="Next recorded point">Next</button>
+        </div>
+      </section>
+      <aside class="panel" aria-labelledby="detail-title">
+        <div class="point-heading">
+          <h2 id="detail-title">Selected point</h2>
+          <p id="current-step" aria-live="polite"></p>
+          <p id="current-context"></p>
+        </div>
+        <dl id="details"></dl>
+      </aside>
+    </div>
+    <nav class="downloads" aria-label="Download data and figures">
+      <a id="download-svg" href="#" download>Figure (SVG)</a>
+      <a id="download-png" href="#" download>Figure (PNG)</a>
+      <a id="download-csv" href="#" download>Coordinates (CSV)</a>
+      <a id="download-pca" href="#" download>PCA basis (NPZ)</a>
+    </nav>
+    <footer>For each model, the axes come from the single-observation vectors. Colours show relative time among supplied anchors. Arrows join successive displayed anchors, which may be many steps apart.</footer>
+    <noscript>Enable JavaScript to select an episode or inspect its points.</noscript>
+  </main>
+  <script id="trajectory-data" type="application/json">@@GEOMETRY_DATA@@</script>
+  <script>
+    'use strict';
+    const data = JSON.parse(document.getElementById('trajectory-data').textContent);
+    const get = id => document.getElementById(id);
+    const controls = Object.fromEntries(['model', 'episode', 'condition', 'horizon'].map(id => [id, get(id)]));
+    const plot = get('plot');
+    const svg = get('svg');
+    const fmt = new Intl.NumberFormat('en-GB', {maximumFractionDigits: 3});
+    const percent = new Intl.NumberFormat('en-GB', {style: 'percent', maximumFractionDigits: 1});
+    const domainName = name => name.charAt(0).toUpperCase() + name.slice(1).replaceAll('_', ' ');
+    const category = name => name == null ? 'Unrecorded' : name.replaceAll('_', ' ');
+    const episodeKey = group => JSON.stringify([group.domain, group.episode]);
+    const int = n => fmt.format(n);
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const colours = data.time_colours.map(colour => [1, 3, 5].map(i => parseInt(colour.slice(i, i + 2), 16)));
+    let activeModel, active, selected = 0, fitted = false, drawing = [], ring;
+
+    function optionSet(select, entries, preferred) {
+      select.replaceChildren(...entries.map(([value, name]) => new Option(name, value)));
+      if (entries.some(([value]) => value === preferred)) select.value = preferred;
+    }
+    function resetFilters() {
+      const {episode, condition, horizon} = controls;
+      const previous = active?.points[selected];
+      activeModel = data.models.find(model => model.id === controls.model.value);
+      const episodes = new Map(activeModel.groups.map(group => [episodeKey(group), `${domainName(group.domain)} · ${group.episode}`]));
+      optionSet(episode, [...episodes], episode.value);
+      const groups = activeModel.groups.filter(group => episodeKey(group) === episode.value);
+      const names = new Map(groups.map(group => [group.condition, activeModel.conditions[group.condition]]));
+      optionSet(condition, [...names], names.has(condition.value) ? condition.value : 'observation_text');
+      const histories = groups.filter(group => group.condition === condition.value).sort((a, b) => a.horizon - b.horizon);
+      optionSet(horizon, histories.map(group => [String(group.horizon), `${group.horizon} ${group.horizon === 1 ? 'observation' : 'observations'}`]), horizon.value);
+      active = histories.find(group => String(group.horizon) === horizon.value);
+      selected = Math.max(0, active.points.findIndex(point => point.record_id === previous?.record_id));
+      const count = active.points.length;
+      const time = active.chronological ? '' : ' · repeated step values';
+      get('status').textContent = `${int(count)} ${count === 1 ? 'anchor' : 'anchors'} · ${fitted ? 'Selection axes' : 'Shared model axes'}${time}`;
+      const assets = activeModel.figures[active.domain];
+      for (const [id, path] of [['svg', assets?.svg], ['png', assets?.png], ['csv', activeModel.coordinates], ['pca', activeModel.basis]]) {
+        const link = get(`download-${id}`);
+        link.hidden = !path;
+        if (path) link.href = path;
+      }
+      get('timeline').max = String(count - 1);
+      get('timeline').disabled = count <= 1;
+      draw();
+    }
+    function node(tag, attrs, content) {
+      const el = document.createElementNS(svgNS, tag);
+      for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+      if (content !== undefined) el.textContent = content;
+      return el;
+    }
+    function timeColour(t) {
+      const value = Math.max(0, Math.min(1, t)) * (colours.length - 1);
+      const i = Math.min(colours.length - 2, Math.floor(value));
+      return `rgb(${colours[i].map((c, channel) => Math.round(c + (value - i) * (colours[i + 1][channel] - c))).join(',')})`;
+    }
+    function pointLimits(points) {
+      const low = [Infinity, Infinity];
+      const high = [-Infinity, -Infinity];
+      for (const point of points) {
+        low[0] = Math.min(low[0], point.pc1); high[0] = Math.max(high[0], point.pc1);
+        low[1] = Math.min(low[1], point.pc2); high[1] = Math.max(high[1], point.pc2);
+      }
+      const span = high.map((value, i) => value - low[i]);
+      const shared = .012 * Math.max(.1, ...span);
+      return span.map((value, i) => [low[i] - Math.max(shared, .08 * value), high[i] + Math.max(shared, .08 * value)]);
+    }
+    function polygon(x, y, sides, radius, alternating=1) {
+      return Array.from({length: sides}, (_, i) => {
+        const angle = 2 * Math.PI * i / sides - Math.PI / 2;
+        const r = i % 2 ? radius * alternating : radius;
+        return `${x + r * Math.cos(angle)},${y + r * Math.sin(angle)}`;
+      }).join(' ');
+    }
+    function draw() {
+      if (!active) return;
+      const width = Math.max(260, plot.clientWidth);
+      const height = plot.clientHeight;
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      const xpad = width < 400 ? 55 : 69;
+      const visibleH = height - 61, visibleW = width - xpad - 23;
+      const [[x0, x1], [y0, y1]] = fitted ? pointLimits(active.points) : activeModel.limits;
+      const scale = Math.min(visibleW / (x1 - x0), visibleH / (y1 - y0));
+      const chartW = (x1 - x0) * scale, chartH = (y1 - y0) * scale;
+      const left = xpad + (visibleW - chartW) / 2;
+      const top = 14 + (visibleH - chartH) / 2;
+      const fragment = document.createDocumentFragment();
+      for (let i = 0; i <= 4; i++) {
+        const x = left + i * chartW / 4;
+        const y = top + i * chartH / 4;
+        fragment.append(node('line', {class: 'grid-line', x1:x, x2:x, y1:top, y2:top + chartH}));
+        fragment.append(node('line', {class: 'grid-line', x1:left, x2:left + chartW, y1:y, y2:y}));
+        if (chartW / 4 >= 33 || i === 0 || i === 4) {
+          fragment.append(node('text', {class:'axis-tick', x, y:top + chartH + 17, 'text-anchor':'middle'}, fmt.format(x0 + (x1 - x0) * i / 4)));
+        }
+        if (chartH / 4 >= 18 || i === 0 || i === 4) {
+          fragment.append(node('text', {class:'axis-tick', x:left - 7, y:y + 4, 'text-anchor':'end'}, fmt.format(y1 - (y1 - y0) * i / 4)));
+        }
+      }
+      fragment.append(node('rect', {class:'grid-border', x:left, y:top, width:chartW, height:chartH}));
+      const cy = top + chartH / 2;
+      fragment.append(node('text', {class:'axis-label', x:left + chartW / 2, y:top + chartH + 35, 'text-anchor':'middle'}, `PC1 · ${percent.format(activeModel.ratio[0])}`));
+      fragment.append(node('text', {class:'axis-label', x:15, y:cy, transform:`rotate(-90 15 ${cy})`, 'text-anchor':'middle'}, `PC2 · ${percent.format(activeModel.ratio[1])}`));
+      drawing = active.points.map(point => ({point, x:left + (point.pc1 - x0) * scale, y:top + (y1 - point.pc2) * scale}));
+      const arrowStride = Math.max(1, Math.ceil((drawing.length - 1) / 10));
+      if (active.chronological) {
+        for (let i = 1; i < drawing.length; i++) {
+          const a = drawing[i - 1], b = drawing[i], dx = b.x - a.x, dy = b.y - a.y;
+          const colour = timeColour((a.point.relative_time + b.point.relative_time) / 2);
+          fragment.append(node('line', {x1:a.x, y1:a.y, x2:b.x, y2:b.y, stroke:colour, 'stroke-width':1.4, opacity:.84}));
+          const distance = Math.hypot(dx, dy);
+          if (distance > 10 && (i - 1) % arrowStride === 0) {
+            const x = a.x + .68 * dx, y = a.y + .68 * dy, ux = dx / distance, uy = dy / distance;
+            const head = `${x},${y} ${x - 6 * ux + 3 * uy},${y - 6 * uy - 3 * ux} ${x - 6 * ux - 3 * uy},${y - 6 * uy + 3 * ux}`;
+            fragment.append(node('polygon', {points:head, fill:colour}));
+          }
+        }
+      }
+      for (const {x, y, point} of drawing) {
+        fragment.append(node('circle', {cx:x, cy:y, r:drawing.length > 150 ? 2 : 3.1, fill:timeColour(point.relative_time), stroke:'#11171b', 'stroke-width':.45}));
+        for (const [field, sides, radius, factor, stroke] of [
+          ['progress_marker', 3, 5.2, 1, '#ebc88e'], ['intent_boundary', 4, 6, 1, '#c9b9f4'], ['achievement_marker', 10, 7.5, .47, '#a9dec9'],
+        ]) {
+          if (point[field]) fragment.append(node('polygon', {points:polygon(x, y, sides, radius, factor), fill:'none', stroke, 'stroke-width':1.15}));
+        }
+      }
+      ring = node('circle', {r:8.5, fill:'none', stroke:'#eef9f4', 'stroke-width':1.65});
+      fragment.append(ring);
+      svg.replaceChildren(fragment);
+      selectPoint(selected);
+    }
+    function selectPoint(index) {
+      selected = Math.min(Math.max(0, index), drawing.length - 1);
+      const {x, y, point} = drawing[selected];
+      ring.setAttribute('cx', x);
+      ring.setAttribute('cy', y);
+      get('timeline').value = String(selected);
+      get('timeline-label').value = `${int(selected + 1)} / ${int(drawing.length)} · step ${int(point.step)}`;
+      get('timeline').setAttribute('aria-valuetext', `Point ${int(selected + 1)} of ${int(drawing.length)}, step ${int(point.step)}`);
+      get('previous').disabled = selected === 0;
+      get('next').disabled = selected === drawing.length - 1;
+      const stepLabel = point.step_unit === 'decision' ? 'Decision' : 'Step';
+      get('current-step').textContent = `${stepLabel} ${int(point.step)}`;
+      get('current-context').textContent = `${domainName(point.domain)} · ${point.tick == null ? point.record_id : `world tick ${int(point.tick)}`}`;
+      const start = point.window_start_step;
+      const history = `${point.history_length} ${point.history_length === 1 ? 'observation' : 'observations'}${start != null && start !== point.step ? ` · ${int(start)}–${int(point.step)}` : ''}`;
+      const distance = point.goal_distance == null ? 'Unrecorded' : `${fmt.format(point.goal_distance)}${point.goal_distance_kind ? ` · ${category(point.goal_distance_kind)}` : ''}`;
+      const values = [
+        ['History', history], ['Relative time', percent.format(point.relative_time)], ['Progress', point.progress == null ? 'Unrecorded' : percent.format(point.progress)],
+        ['Goal distance', distance], ['Observed effect', category(point.actual_label)], ['Recorded intent type', category(point.intent_label)],
+        ['Intent boundary', point.intent_boundary ? 'Recorded here' : '—'], ['Achievements', point.achievements.length ? point.achievements.join(' · ') : point.goal_observed ? 'Goal observed' : '—'],
+        ['Episode outcome', category(point.episode_outcome)], ['PC1 / PC2', `${fmt.format(point.pc1)} / ${fmt.format(point.pc2)}`],
+      ];
+      get('details').replaceChildren(...values.map(([key, value]) => {
+        const line = document.createElement('div'), label = document.createElement('dt'), content = document.createElement('dd');
+        label.textContent = key; content.textContent = value; line.append(label, content); return line;
+      }));
+    }
+    function pick(event) {
+      const rect = svg.getBoundingClientRect();
+      const x = event.clientX - rect.left, y = event.clientY - rect.top;
+      let winner = -1, distance = 25 * 25;
+      drawing.forEach((point, index) => {
+        const d = (point.x - x) ** 2 + (point.y - y) ** 2;
+        if (d < distance) { winner = index; distance = d; }
+      });
+      if (winner !== -1) selectPoint(winner);
+    }
+    for (const select of Object.values(controls)) select.addEventListener('change', resetFilters);
+    get('axis-mode').addEventListener('click', event => {
+      fitted = !fitted;
+      event.target.setAttribute('aria-pressed', String(fitted));
+      event.target.textContent = fitted ? 'Use shared axes' : 'Fit to view';
+      resetFilters();
+    });
+    get('timeline').addEventListener('input', event => selectPoint(Number(event.target.value)));
+    get('previous').addEventListener('click', () => selectPoint(selected - 1));
+    get('next').addEventListener('click', () => selectPoint(selected + 1));
+    svg.addEventListener('click', pick);
+    plot.addEventListener('keydown', event => {
+      const jumps = {ArrowLeft:selected - 1, ArrowRight:selected + 1, Home:0, End:drawing.length - 1};
+      if (Object.hasOwn(jumps, event.key)) { event.preventDefault(); selectPoint(jumps[event.key]); }
+    });
+    new ResizeObserver(draw).observe(plot);
+    optionSet(controls.model, data.models.map(model => [model.id, model.name]));
+    resetFilters();
+  </script>
+</body>
+</html>

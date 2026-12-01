@@ -1,0 +1,4 @@
+{
+  "sokoban": "Walls block movement. A cardinal move into a box pushes one box by one square only if the square beyond is free. The player cannot pull boxes. Boxes and goals occupy independent tile layers, so a box on a goal is still pushable.",
+  "craftax": "Movement and interaction advance the simulation. A blocked move can change facing. Interact uses the tile in front of the player. Crafting consumes inventory and some recipes need a nearby station. Hunger, thirst and fatigue affect survival. Ladders connect floors after local gate conditions are met. Some enemies advance while the player rests, and a shielded enemy cannot take the next strike until its wave is cleared."
+}
