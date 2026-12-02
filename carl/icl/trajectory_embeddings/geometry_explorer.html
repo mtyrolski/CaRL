@@ -275,15 +275,16 @@
     function selectPoint(index) {
       selected = Math.min(Math.max(0, index), drawing.length - 1);
       const {x, y, point} = drawing[selected];
+      const stepUnit = point.step_unit === 'decision' ? 'Decision' : 'Step';
+      const stepLabel = point.goal_observed ? 'Goal observation' : `${stepUnit} ${int(point.step)}`;
       ring.setAttribute('cx', x);
       ring.setAttribute('cy', y);
       get('timeline').value = String(selected);
-      get('timeline-label').value = `${int(selected + 1)} / ${int(drawing.length)} · step ${int(point.step)}`;
-      get('timeline').setAttribute('aria-valuetext', `Point ${int(selected + 1)} of ${int(drawing.length)}, step ${int(point.step)}`);
+      get('timeline-label').value = `${int(selected + 1)} / ${int(drawing.length)} · ${stepLabel}`;
+      get('timeline').setAttribute('aria-valuetext', `Point ${int(selected + 1)} of ${int(drawing.length)}, ${stepLabel}`);
       get('previous').disabled = selected === 0;
       get('next').disabled = selected === drawing.length - 1;
-      const stepLabel = point.step_unit === 'decision' ? 'Decision' : 'Step';
-      get('current-step').textContent = `${stepLabel} ${int(point.step)}`;
+      get('current-step').textContent = stepLabel;
       get('current-context').textContent = `${domainName(point.domain)} · ${point.tick == null ? point.record_id : `world tick ${int(point.tick)}`}`;
       const start = point.window_start_step;
       const history = `${point.history_length} ${point.history_length === 1 ? 'observation' : 'observations'}${start != null && start !== point.step ? ` · ${int(start)}–${int(point.step)}` : ''}`;

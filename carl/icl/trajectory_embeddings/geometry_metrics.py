@@ -228,11 +228,14 @@ def _query_keys(episodes: dict[str, np.ndarray], seed: int, key: tuple[str, ...]
 
 
 def _similarities(unit: np.ndarray, queries: dict[str, np.ndarray]):
+    vectors = unit.astype(np.float64, copy=False)
     ordered = [(episode, int(i)) for episode, indices in queries.items() for i in indices]
     chunk = min(128, max(1, 4_194_304 // len(unit)))
     for start in range(0, len(ordered), chunk):
         block = ordered[start:start + chunk]
-        values = np.clip(unit[[i for _, i in block]] @ unit.T, -1, 1)
+        # The same public view can appear more than once. Resolve ties at the
+        # pair-distance resolution before a threaded BLAS kernel can affect ranking.
+        values = np.round(np.clip(vectors[[i for _, i in block]] @ vectors.T, -1.0, 1.0), 6)
         yield from ((episode, i, score) for (episode, i), score in zip(block, values, strict=True))
 
 
@@ -428,7 +431,8 @@ def evaluate_geometry(embeddings: np.ndarray, rows: list[dict], output_dir: Path
             "progress_adjusted": "Partial Spearman of step gap and cosine distance residualised on the absolute progress gap.",
             "future_retrieval": "First nonoverlapping future anchor or next nonoverlapping band in that episode. The gallery excludes the query "
                                 "and overlapping windows in its episode. A sensitivity gallery restricts normalised episode time to the target "
-                                "range plus the declared radius. Common seeded queries, uniform-ranking chance and fractional ties.",
+                                "range plus the declared radius. Common seeded queries, uniform-ranking chance and fractional ties. "
+                                "Neighbour similarities use float64 cosine scores rounded to six decimal places.",
             "goal": "Reference similarity to the first explicitly verified goal frame with measured numeric goal distance or proxy. "
                     "A proxy value of zero is insufficient as a reference. Pairwise numeric changes are reported separately by kind.",
             "semantic": "Cross-episode chance-adjustable neighbour precision and cosine silhouette with two-episode class support. "

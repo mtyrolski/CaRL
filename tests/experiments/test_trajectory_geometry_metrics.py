@@ -4,8 +4,9 @@ import json
 
 import numpy as np
 import pytest
+from threadpoolctl import threadpool_limits
 
-from carl.icl.trajectory_embeddings.geometry_metrics import GeometryScope, evaluate_geometry
+from carl.icl.trajectory_embeddings.geometry_metrics import GeometryScope, _similarities, evaluate_geometry
 
 
 def anchors(episode, count, condition="obs", *, split="development", history=1):
@@ -62,6 +63,21 @@ def test_future_gallery_excludes_overlapping_causal_windows_with_tie_chance():
     assert sensitivity["chance"] == pytest.approx(0.5)
     selected = [x for x in result["episode_metrics"] if x["metric"] == name]
     assert all(x["mean_target_step_lag"] == 3 and x["eligible_queries"] == 4 for x in selected)
+
+
+def test_one_frame_cosine_neighbours_are_thread_independent_at_ties():
+    random = np.random.default_rng(42)
+    vectors = random.normal(size=(64, 1024)).astype(np.float32)
+    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    vectors[1] = vectors[0]
+    queries = {"one": np.arange(len(vectors))}
+    precise = vectors.astype(np.float64)
+    expected = np.round(np.clip(precise @ precise.T, -1.0, 1.0), 6)
+    for threads in (1, 2):
+        with threadpool_limits(limits=threads, user_api="blas"):
+            scores = np.stack([score for _, _, score in _similarities(vectors, queries)])
+        np.testing.assert_array_equal(scores, expected)
+        np.testing.assert_array_equal(scores[:, 0], scores[:, 1])
 
 
 def test_actual_goal_reference_does_not_follow_proxy_zero_and_needs_no_proxy_zero():

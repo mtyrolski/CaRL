@@ -10,6 +10,8 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import mean
 
+from filelock import FileLock
+
 from carl.icl.trajectory_embeddings.geometry_metrics import _interval
 
 STUDY = Path("analysis/icl/trajectory_embeddings")
@@ -31,6 +33,9 @@ CONDITION_NAMES = {
     "image_shuffled_instruction_fusion": "Image + shuffled intent",
 }
 MODEL_NAMES = {"qwen": "Qwen3", "clipstral": "Clipstral"}
+RETRIEVAL_ARMS = {"current": "Original selector", "public-state": "Public-state selector",
+                  "public-state-plus-qwen": "Public state + previous Qwen representation",
+                  "public-state-plus-qwen-embedding": "Public state + Qwen3-Embedding"}
 TEMPORAL = "temporal_nonoverlapping_cosine_distance_spearman"
 AFTER_PROGRESS = "temporal_progress_adjusted_spearman"
 FUTURE = "retrieval_exact_next_hit_at_1"
@@ -47,6 +52,8 @@ MODES = {
                        ("observation_with_rules_and_instruction", "observation_with_rules_and_shuffled_instruction"),
                        ("observation_with_instruction", OBS), ("instruction_text", OBS)),
     "images": (("image", OBS), ("image_rules_fusion", "image"), ("image_instruction_fusion", "image_shuffled_instruction_fusion")),
+    "image_intent": (("image_instruction_fusion", "image_shuffled_instruction_fusion"),
+                     ("image_instruction_fusion", "observation_with_instruction")),
 }
 
 
@@ -101,7 +108,7 @@ def audit_csv(path, expected):
                 f"CSV/JSON row mismatch at {path}")
 
 
-def selection_status(path, fixture, baselines=False):
+def selection_status(path, analysis_dir, fixture, baselines=False):
     selection_file, manifest_file = path / "selection.json", path / "inference/run.json"
     if not selection_file.is_file() or not baselines and not manifest_file.is_file():
         return {"status": "awaiting_model_artifacts", "path": str(path)}, None
@@ -138,46 +145,78 @@ def selection_status(path, fixture, baselines=False):
             require(timing["manifest_signature"] == manifest["signature"] and timing["external_model_calls"] == 0,
                     f"Local inference timing provenance differs in {path}")
             info.update(local_inference_timing=timing, inference_timing_sha256=sha(timing_file))
-    if not (path / "analysis.json").is_file():
+    analysis_file = analysis_dir / "analysis.json"
+    if not analysis_file.is_file():
         return info | {"status": "awaiting_sealed_analysis"}, None
-    analysis = read(path / "analysis.json")
+    analysis = read(analysis_file)
     require(analysis["external_model_calls"] == 0, f"Unexpected external model calls in {path}")
-    return info | {"status": "analysis_sealed", "analysis_sha256": sha(path / "analysis.json"),
-                   "window_pooling": analysis["window_pooling"]}, analysis["balanced_scopes"]
+    for key in ("selection_sha256", "inference_manifest_sha256"):
+        require(key not in analysis or analysis[key] == info.get(key), f"Analysis has a different {key} in {analysis_file}")
+    if analysis_dir.resolve() != path.resolve():
+        require(all(analysis.get(key) for key in ("selection_sha256", "inference_manifest_sha256")),
+                f"A separate analysis directory needs pinned inference and selection in {analysis_file}")
+    return info | {"status": "analysis_sealed", "analysis_path": str(analysis_dir), "analysis_sha256": sha(analysis_file),
+                   "window_pooling": analysis["window_pooling"], "train_gallery": analysis.get("train_gallery"),
+                   "dedup_anchors": analysis.get("dedup_anchors")}, analysis
 
 
-def load_run(path, arm, track, fixture, source):
-    run, matrix = selection_status(path, fixture, baselines=track == "baselines")
+def load_cell(folder, root, csv_pins):
+    metric_file = folder / "geometry_metrics.json"
+    table_files = {name: folder / f"geometry_{name}.csv" for name in ("coverage", "metrics", "episode_metrics",
+                                                                       "paired_deltas", "semantic_class_support")}
+    required = [metric_file, *table_files.values()]
+    require(all(f.is_file() for f in required), f"Analysis claims a missing result cell: {folder}")
+    doc = read(metric_file)
+    sources = [{"path": str(metric_file), "sha256": sha(metric_file)}]
+    for name, file in table_files.items():
+        audit_csv(file, doc[name])
+        content_sha = sha(file)
+        require(not csv_pins or csv_pins.get(str(file.relative_to(root))) == content_sha, f"Sealed metric CSV digest differs: {file}")
+        sources.append({"path": str(file), "sha256": content_sha})
+    for row in doc["coverage"]:
+        if row.get("population") == "public_reference":
+            require(row["episodes"] <= 1, "Astra public reference must count as at most one episode")
+    for row in doc["metrics"]:
+        require(row["measured_episodes"] > 1 or row["ci95_low"] is None and row["ci95_high"] is None,
+                f"A single-episode metric cannot have a confidence interval in {metric_file}")
+    return doc, sources
+
+
+def load_run(path, analysis_dir, arm, track, fixture, source):
+    run, analysis = selection_status(path, analysis_dir, fixture, baselines=track == "baselines")
     if source and run.get("input_sha256"):
         require(run["input_sha256"] == sha(source), f"The requested corpus does not match {arm}")
     run.update(arm=arm, track=track)
-    if matrix is None:
+    if analysis is None:
         return run, {}
+    matrix = analysis["balanced_scopes"]
     pins, documents = [], {}
     for k in run["declared_horizons"]:
         for domain in DOMAINS:
-            folder = path / "metrics" / f"k{k}" / domain
+            folder = analysis_dir / "metrics" / f"k{k}" / domain
             if domain not in matrix.get(str(k), {}):
                 pins.append({"horizon": k, "domain": domain, "status": "no_eligible_windows"})
                 continue
-            metric_file = folder / "geometry_metrics.json"
-            required = [metric_file, *(folder / f"geometry_{kind}.csv" for kind in ("coverage", "metrics", "episode_metrics",
-                                                                                    "paired_deltas", "semantic_class_support"))]
-            require(all(f.is_file() for f in required), f"Analysis claims a missing result cell: {folder}")
-            doc = read(metric_file)
-            for name in ("coverage", "metrics", "episode_metrics", "paired_deltas", "semantic_class_support"):
-                audit_csv(folder / f"geometry_{name}.csv", doc[name])
+            doc, sources = load_cell(folder, analysis_dir, analysis.get("metrics_csv_sha256"))
             for item in doc["coverage"]:
-                require(item.get("domain") == domain, f"Domain mismatch in {metric_file}")
-                require(item["matched_anchors"] <= run["anchors_with_history"][str(k)], f"Out-of-roster anchors in {metric_file}")
-                if item.get("population") == "public_reference":
-                    require(item["episodes"] <= 1, "Astra public reference must count as at most one episode")
-            for row in doc["metrics"]:
-                require(row["measured_episodes"] > 1 or row["ci95_low"] is None and row["ci95_high"] is None,
-                        f"A single-episode metric cannot have a confidence interval in {metric_file}")
+                require(item.get("domain") == domain, f"Domain mismatch in {folder}")
+                require(item["matched_anchors"] <= run["anchors_with_history"][str(k)], f"Out-of-roster anchors in {folder}")
             documents[k, domain] = doc
-            pins.append({"horizon": k, "domain": domain, "status": "loaded",
-                         "sources": [{"path": str(file), "sha256": sha(file)} for file in required]})
+            pins.append({"horizon": k, "domain": domain, "status": "loaded", "sources": sources})
+    matched = analysis_dir / "matched_horizons/manifest.json"
+    if matched.is_file():
+        proof = read(matched)
+        require(proof["reference_horizon"] == 1 and proof["external_model_calls"] == 0,
+                f"Invalid matched-horizon proof: {matched}")
+        run["matched_horizon_proof"] = proof | {"sha256": sha(matched)}
+        for horizon, expected in proof["aligned_anchors"].items():
+            k = int(horizon)
+            doc, sources = load_cell(matched.parent / f"k{k}", analysis_dir, None)
+            for scope, bound in expected.items():
+                assembled = sum(row["matched_anchors"] for row in doc["coverage"] if row["scope"] == scope)
+                require(assembled <= bound <= run["anchors_with_history"][horizon], f"Out-of-roster horizon anchors in {matched}")
+            documents[k, "matched_horizons"] = doc
+            pins.append({"horizon": k, "domain": "both", "cohort_type": "matched_horizons", "status": "loaded", "sources": sources})
     run["metric_cells"] = pins
     return run, documents
 
@@ -191,7 +230,8 @@ def compare_core_pins(runs):
         return "incompatible_frozen_selections"
     if first["status"] != "analysis_sealed" or second["status"] != "analysis_sealed":
         return "matched_selection_awaiting_both_analyses"
-    return "matched_frozen_inputs" if first["window_pooling"] == second["window_pooling"] else "incompatible_pooling"
+    knobs = ("window_pooling", "train_gallery", "dedup_anchors")
+    return "matched_frozen_inputs" if values(first, knobs) == values(second, knobs) else "incompatible_evaluation_settings"
 
 
 def paired(x, y, x_docs, y_docs, *, label, left, right, contrasts, omissions):
@@ -223,7 +263,8 @@ def paired(x, y, x_docs, y_docs, *, label, left, right, contrasts, omissions):
         identity = (*group, *metric, label, left["arm"], left["condition"], right["arm"], right["condition"], left["horizon"])
         low, high = _interval(changes, x_docs["bootstrap_draws"], x_docs["seed"], tuple(str(item) for item in identity))
         contrasts.append(dict(zip(GROUP_KEYS, group, strict=True)) | dict(zip(METRIC_KEYS, metric, strict=True)) | left | {
-            "comparison": label, "reference_arm": right["arm"], "reference_condition": right["condition"],
+            "comparison": label, "reference_arm": right["arm"], "reference_track": right["track"],
+            "reference_condition": right["condition"],
             "matched_anchors": x["matched_anchors"], "anchor_ids_sha256": x["anchor_ids_sha256"],
             "assigned_episodes": len(a), "paired_episodes": len(available),
             "denominator_each": sum(a[episode]["denominator"] for episode in available),
@@ -235,27 +276,50 @@ def paired(x, y, x_docs, y_docs, *, label, left, right, contrasts, omissions):
         })
 
 
+def compare_cells(first, second, *, left, right, label, contrasts, omissions):
+    for (horizon, domain) in sorted(cell for cell in set(first) | set(second) if cell[1] in DOMAINS):
+        fields = left | {"horizon": horizon, "cohort_type": "fixed_horizon"}
+        if (horizon, domain) not in first or (horizon, domain) not in second:
+            omissions.append(fields | {"domain": domain, "comparison": label, "reason": "missing_comparison_cell"})
+            continue
+        a, b = first[horizon, domain], second[horizon, domain]
+        other = {values(r, GROUP_KEYS): r for r in b["coverage"]}
+        for cohort in a["coverage"]:
+            reference = other.get(values(cohort, GROUP_KEYS))
+            if reference is None:
+                omissions.append(fields | {"comparison": label, "reason": "missing_comparison_cohort",
+                                           **dict(zip(GROUP_KEYS, values(cohort, GROUP_KEYS), strict=True))})
+                continue
+            for condition in sorted(set(cohort["conditions"]) & set(reference["conditions"]) - CONTROL_CONDITIONS):
+                paired(cohort, reference, a, b, label=label, left=fields | {"condition": condition},
+                       right=right | {"condition": condition}, contrasts=contrasts, omissions=omissions)
+
+
 def collect(args):
-    sources = [("core", arm, args.core / arm) for arm in CORE_MODELS]
-    baselines = args.core / "baselines"
+    analysis_root = args.core_analysis or args.core
+    sources = [("core", arm, args.core / arm, analysis_root / arm) for arm in CORE_MODELS]
+    baselines = analysis_root / "baselines"
     if baselines.is_dir():
-        sources.append(("baselines", "baselines", baselines))
+        sources.append(("baselines", "baselines", baselines, baselines))
     for spec in args.extra:
         track, eq, path_str = spec.partition("=")
-        require(bool(eq and track and path_str and track not in {"core", "baselines"}), "Use --extra NAME=RUN_DIRECTORY")
-        path = Path(path_str)
-        sources.append((track, path.name, path))
-    keys = [(track, arm) for track, arm, _ in sources]
+        require(bool(eq and track and path_str and track not in {"core", "baselines"}), "Use --extra NAME=RUN_DIRECTORY[@ANALYSIS_DIRECTORY]")
+        run, separate, directory = path_str.partition("@")
+        path, evidence = Path(run), Path(directory) if separate else Path(run)
+        sources.append((track, path.name, path, evidence))
+    keys = [(track, arm) for track, arm, _, _ in sources]
     require(len(keys) == len(set(keys)), "Report input roles must be unique")
     catalogue, documents = {}, {}
-    for track, arm, path in sources:
-        catalogue[track, arm], documents[track, arm] = load_run(path, arm, track, args.fixture,
+    for track, arm, path, evidence in sources:
+        catalogue[track, arm], documents[track, arm] = load_run(path, evidence, arm, track, args.fixture,
                                                                args.core_input if track in {"core", "baselines"} else None)
     binding = compare_core_pins(catalogue)
     coverage, results, contrasts, omissions = [], [], [], []
     for (track, arm), cells in documents.items():
-        for (horizon, _), doc in cells.items():
-            arm_fields = {"track": track, "arm": arm, "horizon": horizon}
+        for (horizon, domain), doc in cells.items():
+            matched_horizon = domain == "matched_horizons"
+            arm_fields = {"track": track, "arm": arm, "horizon": horizon,
+                          "cohort_type": "matched_horizons" if matched_horizon else "fixed_horizon"}
             by_group = {values(row, GROUP_KEYS): row for row in doc["coverage"]}
             require(len(by_group) == len(doc["coverage"]), f"Repeated scope and cohort for {arm_fields}")
             coverage.extend(arm_fields | row for row in doc["coverage"])
@@ -275,31 +339,27 @@ def collect(args):
                                                    "denominator_measured": sum(entry["denominator"] for entry in measured),
                                                    "encoder_revision": catalogue[track, arm]["revision"]})
             for cohort in by_group.values():
-                for condition, reference in MODES.get(cohort["scope"], ()):
+                pairs = ((f"{cohort['scope']}_k{horizon}", f"{cohort['scope']}_k1"),) if matched_horizon else MODES.get(cohort["scope"], ())
+                for condition, reference in pairs:
                     if {condition, reference}.issubset(cohort["conditions"]):
-                        paired(cohort, cohort, doc, doc, label="conditioning_or_control",
+                        paired(cohort, cohort, doc, doc, label="history_vs_single_frame" if matched_horizon else "conditioning_or_control",
                                left=arm_fields | {"condition": condition}, right=arm_fields | {"condition": reference},
                                contrasts=contrasts, omissions=omissions)
     if binding == "matched_frozen_inputs":
-        qwen, clip = (documents["core", arm] for arm in CORE_MODELS)
-        for (horizon, domain) in sorted(set(qwen) | set(clip)):
-            if (horizon, domain) not in qwen or (horizon, domain) not in clip:
-                omissions.append({"track": "core", "arm": "clipstral", "horizon": horizon, "domain": domain,
-                                  "comparison": "clipstral_minus_qwen", "reason": "missing_comparison_cell"})
-                continue
-            first, second = clip[horizon, domain], qwen[horizon, domain]
-            other = {values(r, GROUP_KEYS): r for r in second["coverage"]}
-            for cohort in first["coverage"]:
-                reference = other.get(values(cohort, GROUP_KEYS))
-                if reference is None:
-                    omissions.append({"track": "core", "arm": "clipstral", "horizon": horizon, "domain": domain,
-                                      "comparison": "clipstral_minus_qwen", "reason": "missing_comparison_cohort",
-                                      **dict(zip(GROUP_KEYS, values(cohort, GROUP_KEYS), strict=True))})
-                    continue
-                for condition in sorted(set(cohort["conditions"]) & set(reference["conditions"]) - CONTROL_CONDITIONS):
-                    fields = {"track": "core", "horizon": horizon, "condition": condition}
-                    paired(cohort, reference, first, second, label="clipstral_minus_qwen", left=fields | {"arm": "clipstral"},
-                           right=fields | {"arm": "qwen"}, contrasts=contrasts, omissions=omissions)
+        compare_cells(documents["core", "clipstral"], documents["core", "qwen"],
+                      left={"track": "core", "arm": "clipstral"}, right={"track": "core", "arm": "qwen"},
+                      label="clipstral_minus_qwen", contrasts=contrasts, omissions=omissions)
+    for (track, arm), run in catalogue.items():
+        core = catalogue.get(("core", arm))
+        if track in {"core", "baselines"} or run.get("window_pooling") != "recency" or not core or core.get("window_pooling") != "mean":
+            continue
+        contract = ("input_sha256", "donors_sha256", "plan_sha256", "windows_sha256", "inference_manifest_sha256", "rows_sha256",
+                    "embeddings_sha256", "train_gallery", "dedup_anchors")
+        if values(core, contract) != values(run, contract):
+            omissions.append({"track": track, "arm": arm, "comparison": "recency_minus_mean", "reason": "different_inference_or_analysis_scope"})
+            continue
+        compare_cells(documents[track, arm], documents["core", arm], left={"track": track, "arm": arm}, right={"track": "core", "arm": arm},
+                      label="recency_minus_mean", contrasts=contrasts, omissions=omissions)
     return catalogue, binding, coverage, results, contrasts, omissions
 
 
@@ -344,6 +404,36 @@ def metric_selected(row):
     variant = row.get("analysis_variant") or ""
     return (row["metric"] == FUTURE and variant == "target_time_matched"
             or row["metric"] == SEMANTIC and variant.startswith("semantic_label:"))
+
+
+def retrieval_probe(path):
+    result_file = path / "result.json"
+    if not result_file.is_file():
+        return None
+    result, plan = read(result_file), read(path / "plan.json")
+    query = Path(plan["query_records"])
+    previous = query.with_name("retrieval.csv")
+    bank = query.with_name("bank_coverage.json")
+    require(plan["new_model_api_requests"] == result["new_model_api_requests"] == 0 and not plan["holdout_accessed"],
+            "Historical retrieval probe must remain offline and outside the protected holdout")
+    require(sha(query) == plan["query_sha256"] == result["query_corpus_sha256"]
+            and sha(previous) == plan["baseline_csv_sha256"] == result["baseline_csv_sha256"],
+            "Historical retrieval comparators no longer match their query and baseline pins")
+    audit_csv(path / "comparison.csv", result["comparison"])
+    strata = [row for row in result["comparison"] if row["target_kind"] == "cached_native_edge"]
+    whole_bank = read(bank)
+    with (path / "retrieval.csv").open(encoding="utf-8", newline="") as handle:
+        queries = [row for row in csv.DictReader(handle) if row["target_kind"] == "cached_native_edge"]
+    new, = [row for row in strata if row["arm"] == plan["new_arm"]]
+    require(len({row["id"] for row in queries}) == len(queries) == new["queries"] == whole_bank["queries"]
+            and new["first_pool_matches"] == sum(row["first_pool_match"] == "True" for row in queries)
+            and new["all_pool_matches"] == sum(row["all_pool_match"] == "True" for row in queries),
+            "The historical retrieval counts differ from the query-level evidence")
+    return {"scope": plan["scope"], "comparisons": strata, "whole_bank_matches": whole_bank["eligible_measured"],
+            "queries": whole_bank["queries"], "vectors_computed": result["vectors_computed"], "weights_device": result["weights"]["device"],
+            "policy_execution": False, "new_model_api_calls": 0,
+            "sources": [{"path": str(file), "sha256": sha(file)} for file in
+                        (path / "plan.json", result_file, path / "comparison.csv", path / "retrieval.csv", query, previous, bank)]}
 
 
 def figures(output, estimates, deltas, complete, fixture):
@@ -452,6 +542,39 @@ def figures(output, estimates, deltas, complete, fixture):
     conditioned = [r for r in points if r["scope"] == "intent_control" and r["comparison"] == "conditioning_or_control"
                    and "shuffled" in r["reference_condition"]]
     plot_effects(conditioned, "Actual versus shuffled instructions", "actual_vs_shuffled")
+    history = [r for r in deltas if r["track"] == "core" and r["comparison"] == "history_vs_single_frame"
+               and r["scope"] == OBS and r["metric"] in (TEMPORAL, FUTURE) and metric_selected(r) and r["delta"] is not None]
+    if history:
+        cohorts = list(dict.fromkeys(cohort_label(row) for row in history))
+        fig, axes = plt.subplots(len(cohorts), 2, squeeze=False, figsize=(10.5, 2.45 * len(cohorts) + 1.45), layout="constrained")
+        fig.suptitle("Longer histories compared on the same anchors", fontsize=18, fontweight="bold")
+        handles = {}
+        for i, cohort in enumerate(cohorts):
+            for j, metric in enumerate((TEMPORAL, FUTURE)):
+                ax = axes[i, j]
+                if i == 0:
+                    ax.set_title(METRIC_NAMES[metric], loc="left", fontsize=11, fontweight="bold")
+                if j == 0:
+                    ax.set_ylabel(cohort, fontsize=9)
+                ax.axhline(0, color="#7b8896", lw=1, linestyle="--")
+                ax.set_xticks(range(len(HORIZONS) - 1), HORIZONS[1:])
+                ax.grid(axis="y", color="#e4e9ec", linewidth=.8)
+                ax.tick_params(length=0)
+                for arm, colour in zip(CORE_MODELS, ("#15547e", "#af623c"), strict=True):
+                    lines = sorted((r for r in history if r["arm"] == arm and r["metric"] == metric and cohort_label(r) == cohort),
+                                   key=lambda r: r["horizon"])
+                    if not lines:
+                        continue
+                    x = [HORIZONS.index(r["horizon"]) - 1 for r in lines]
+                    ref, = ax.plot(x, [r["delta"] for r in lines], "o-", color=colour, markersize=4, label=MODEL_NAMES[arm])
+                    handles.setdefault(arm, ref)
+                    for position, row in zip(x, lines, strict=True):
+                        if row["ci95_low"] is not None:
+                            ax.vlines(position, row["ci95_low"], row["ci95_high"], alpha=.3, color=colour, linewidth=3)
+                if i == len(cohorts) - 1:
+                    ax.set_xlabel("History length · difference from one observation")
+        fig.legend(handles=list(handles.values()), loc="outside lower center", ncol=len(handles), frameon=False)
+        save(fig, "matched_history_effects")
     return generated
 
 
@@ -483,6 +606,21 @@ def format_report(summary, coverage, estimates, deltas):
                 lines.append(f"| {cohort_label(row)} | {arm} | {name(row)} | {METRIC_NAMES[row['metric']]} | {format_value(row['estimate'])} | "
                              f"{interval(row)} | {row['measured_episodes']}/{row['episodes']} | {row['matched_anchors']} | {row['denominator_measured']} | {format_value(row['chance'])} |")
         lines.append("")
+    matched_history = [r for r in deltas if r["track"] == "core" and r["comparison"] == "history_vs_single_frame"
+                       and r["scope"] == OBS and r["metric"] in (TEMPORAL, FUTURE) and metric_selected(r) and r["delta"] is not None]
+    if matched_history:
+        effects = sorted(matched_history, key=lambda row: row["delta"])
+        chosen = effects if len(effects) <= 10 else [*effects[:5], *effects[-5:]]
+        lines += ["## History length at common anchors", "",
+                  "Pooling a longer causal window is compared with encoding one observation on the same anchors. Both estimates use the longer "
+                  "window's overlap mask. The table shows up to five contrasts from each end of the observed range.", "",
+                  "| Cohort | Encoder | Window | Statistic | Difference from one observation | 95% interval | Paired episodes | Common anchors | Pairs or queries per arm |",
+                  "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |"]
+        for row in chosen:
+            lines.append(f"| {cohort_label(row)} | {MODEL_NAMES[row['arm']]} | {row['horizon']} | {METRIC_NAMES[row['metric']]} | "
+                         f"{format_value(row['delta'], signed=True)} | {interval(row)} | {row['paired_episodes']}/{row['assigned_episodes']} | "
+                         f"{row['matched_anchors']} | {row['denominator_each']} |")
+        lines.append("")
     directional = [r for r in deltas if r["track"] == "core" and r["horizon"] == 1 and metric_selected(r)
                    and r["delta"] is not None and r["scope"] in ("public_state", "intent_control")
                    and (r["comparison"] == "clipstral_minus_qwen" and r["condition"] == OBS or r["condition"] in (
@@ -506,7 +644,7 @@ def format_report(summary, coverage, estimates, deltas):
                          f"{format_value(row['delta'], signed=True)} | {interval(row)} | {row['paired_episodes']}/{row['assigned_episodes']} | {row['denominator_each']} |")
         lines.append("")
     optional = [r for r in deltas if r["track"] not in {"core", "baselines"} and r["horizon"] == 1 and metric_selected(r)
-                and r["metric"] in (TEMPORAL, FUTURE) and r["delta"] is not None]
+                and r["metric"] in (TEMPORAL, FUTURE) and r["comparison"] != "recency_minus_mean" and r["delta"] is not None]
     if optional:
         lines += ["## Optional input and visual tracks", "",
                   "These paired differences use the anchors from the listed track. Text–image fusion combines independently encoded representations.", "",
@@ -518,6 +656,22 @@ def format_report(summary, coverage, estimates, deltas):
             lines.append(f"| {row['track']} | {cohort_label(row)} | {METRIC_NAMES[row['metric']]} | {left} − {reference} | "
                          f"{format_value(row['delta'], signed=True)} | {interval(row)} | {row['paired_episodes']}/{row['assigned_episodes']} | {row['denominator_each']} |")
         lines.append("")
+    weighting = [r for r in deltas if r["comparison"] == "recency_minus_mean" and r["scope"] == "public_state"
+                 and r["condition"] == OBS and r["horizon"] > 1 and r["metric"] in (TEMPORAL, AFTER_PROGRESS, FUTURE)
+                 and metric_selected(r) and r["delta"] is not None]
+    if weighting:
+        effects = sorted(weighting, key=lambda row: row["delta"])
+        chosen = effects if len(effects) <= 10 else [*effects[:5], *effects[-5:]]
+        lines += ["## Recency weighting sensitivity", "",
+                  "Both encodings use the same local inference and observation windows. Recency weighting gives the most recent view the largest weight. "
+                  "The table shows up to five contrasts from each end of the observed range.", "",
+                  "| Cohort | Encoder | Window | Statistic | Recency minus mean | 95% interval | Paired episodes | Common anchors | Pairs or queries per arm |",
+                  "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |"]
+        for row in chosen:
+            lines.append(f"| {cohort_label(row)} | {MODEL_NAMES.get(row['arm'], row['arm'])} | {row['horizon']} | {METRIC_NAMES[row['metric']]} | "
+                         f"{format_value(row['delta'], signed=True)} | {interval(row)} | {row['paired_episodes']}/{row['assigned_episodes']} | "
+                         f"{row['matched_anchors']} | {row['denominator_each']} |")
+        lines.append("")
     control_deltas = [r for r in deltas if r["track"] == "baselines" and r["horizon"] == 1 and metric_selected(r)
                       and r["metric"] in (TEMPORAL, FUTURE) and r["delta"] is not None]
     if control_deltas:
@@ -528,6 +682,20 @@ def format_report(summary, coverage, estimates, deltas):
             lines.append(f"| {cohort_label(row)} | {METRIC_NAMES[row['metric']]} | {format_value(row['delta'], signed=True)} | "
                          f"{interval(row)} | {row['paired_episodes']}/{row['assigned_episodes']} | {row['denominator_each']} |")
         lines.append("")
+    probe = summary["historical_retrieval_probe"]
+    if probe:
+        lines += ["## Historical Craftax intent-bank retrieval", "",
+                  f"The separate diagnostic tests verified reference effect types on {probe['queries']} cached native query states. "
+                  "Each method selects up to three measured pools with the same floor and a different training seed.", "",
+                  "| Selector | First pool match | Any selected pool match |", "| --- | ---: | ---: |"]
+        for row in probe["comparisons"]:
+            lines.append(f"| {RETRIEVAL_ARMS[row['arm']]} | {row['first_pool_matches']}/{row['queries']} | "
+                         f"{row['all_pool_matches']}/{row['queries']} |")
+        src = next(Path(file["path"]) for file in probe["sources"] if Path(file["path"]).name == "comparison.csv")
+        lines += ["", f"The entire eligible measured bank covers {probe['whole_bank_matches']}/{probe['queries']}. "
+                  f"This probe computed {probe['vectors_computed']} local {probe['weights_device'].upper()} vectors. "
+                  "Its outcome is retrieval coverage on recorded targets. It contains zero new policy executions or model API calls. "
+                  f"[Probe comparison]({os.path.relpath(src, summary['output'])})", ""]
     if summary["figures"]:
         lines += ["## Figures", "", *[f"- [{file}]({file})" for file in summary["figures"] if file.endswith(".svg")], ""]
     lost = sum(row["status"] != "compared" for row in coverage)
@@ -552,47 +720,49 @@ def blog_draft(summary, estimates, contrasts):
                and r["condition"] == OBS and r["metric"] == TEMPORAL and r["reference_condition"] in CONTROL_CONDITIONS
                and r["delta"] is not None]
     paragraphs = ["# What the embeddings retain from a game trajectory", "",
-                  "We embedded public positions from Sokoban and Craftax locally. For each encoder, we compared the same causal windows "
-                  "against public state features and character TF-IDF. We measured distance in the original vector space. The projection is a way to inspect individual traces.", ""]
+                  "A demonstration contains many possible examples for a controller. Can a frozen embedding help find the useful ones? "
+                  "I started by checking how well it distinguishes nearby and later observations in Sokoban and Craftax.", "",
+                  "I compared the encoders on clock-free public views against two controls, visible state features and character TF-IDF. "
+                  "Each window ends at the observation being embedded. The temporal correlation measures how much distance tracks chronology. "
+                  "Next-anchor retrieval also has to distinguish the next nonoverlapping observation from candidates at a similar stage of a game.", ""]
     for row in primary:
         paragraphs.extend([f"In **{cohort_label(row)}**, {name(row)}'s nonoverlapping temporal correlation at a one-observation window was "
                            f"**{format_value(row['estimate'])}**, from {row['denominator_measured']} evaluated anchor pairs across {row['measured_episodes']} episodes.", ""])
+    recipe = {r["metric"]: r for r in contrasts if r["arm"] == "qwen" and r["track"] == "core" and r["horizon"] == 1
+              and r["scope"] == "public_state" and cohort_label(r) == "Craftax · recipe chain" and r["condition"] == OBS
+              and r["reference_condition"] == "tfidf" and r["delta"] is not None and metric_selected(r)}
+    time, retrieval = recipe.get(TEMPORAL), recipe.get(FUTURE)
+    if time and retrieval and time["delta"] > 0 and retrieval["delta"] < 0:
+        paragraphs += [f"The two measurements went in different directions on the native Craftax recipe trajectories. Qwen's time correlation "
+                       f"was {time['left_estimate_on_pairs']:.3f} versus {time['right_estimate_on_pairs']:.3f} for character TF-IDF. "
+                       f"For time-matched next-anchor retrieval, Qwen's Hit@1 was {retrieval['left_estimate_on_pairs']:.3f} versus "
+                       f"{retrieval['right_estimate_on_pairs']:.3f}, across {retrieval['denominator_each']} queries in {retrieval['paired_episodes']} paired episodes.", ""]
     for sign, phrase in ((-1, "lower"), (1, "higher")):
         candidates = [r for r in effects if sign * r["delta"] > 0]
         if candidates:
             r = max(candidates, key=lambda row: sign * row["delta"])
-            paragraphs += [f"One {phrase} result against a public-state control was {name(r)} on {cohort_label(r)}. "
-                           f"The episode-paired difference against {CONDITION_NAMES[r['reference_condition']]} was {format_value(r['delta'], signed=True)} "
-                           f"across {r['paired_episodes']} paired episodes.", ""]
+            paragraphs += [f"On {cohort_label(r)}, {name(r)}'s temporal correlation was {phrase} than "
+                           f"{CONDITION_NAMES[r['reference_condition']]} by {abs(r['delta']):.3f} across {r['paired_episodes']} paired episodes.", ""]
     paragraphs += ["Astra contributes one public episode, so its points describe that run. The local recipe and Luna-with-scripted-work results "
                    "remain separate. These tests describe representations and retrieval within an observed corpus. They provide no planner success or cost comparison.",
                    "", "[Full-space report](REPORT.md) · [Data and matching audit](summary.json)", ""]
     return "\n".join(paragraphs)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--core", type=Path, default=STUDY / "runs/paired_core")
-    parser.add_argument("--core-input", type=Path, default=STUDY / "corpus/archive-v2/records.jsonl")
-    parser.add_argument("--output", type=Path, default=STUDY / "report")
-    parser.add_argument("--extra", action="append", default=[], metavar="NAME=RUN_DIRECTORY")
-    parser.add_argument("--fixture", action="store_true", help="produce only a marked QA report beneath /tmp")
-    args = parser.parse_args()
-    if os.environ.get("CARL_CAMPAIGN_MAX_USD") != "0":
-        parser.error("The report requires CARL_CAMPAIGN_MAX_USD=0")
-    if args.fixture and not args.output.resolve().is_relative_to(Path("/tmp")):
-        parser.error("Fixture reports must be confined to /tmp")
-    if args.fixture and not args.core.resolve().is_relative_to(Path("/tmp")):
-        parser.error("Fixture inputs must be confined to /tmp")
-    args.output.mkdir(parents=True, exist_ok=True)
+def build(args):
     catalogue, pairing, coverage, estimates, contrasts, omissions = collect(args)
     charts = figures(args.output, estimates, contrasts, pairing == "matched_frozen_inputs", args.fixture)
     flags = ["--core", str(args.core), "--core-input", str(args.core_input), "--output", str(args.output)]
+    if args.core_analysis:
+        flags.extend(("--core-analysis", str(args.core_analysis)))
+    flags.extend(("--retrieval-probe", str(args.retrieval_probe)))
     for spec in args.extra:
         flags.extend(("--extra", spec))
     if args.fixture:
         flags.append("--fixture")
     summary = {"schema": 1, "fixture": args.fixture, "core_pairing": pairing, "runs": list(catalogue.values()),
+               "historical_retrieval_probe": None if args.fixture else retrieval_probe(args.retrieval_probe),
+               "output": str(args.output),
                "figures": charts, "coverage_cells": len(coverage), "metric_rows": len(estimates), "contrasts": len(contrasts),
                "measured_contrasts": sum(r["status"] == "measured" for r in contrasts), "cross_arm_exclusions": len(omissions),
                "report_source_sha256": sha(Path(__file__)), "external_model_calls": 0,
@@ -607,6 +777,27 @@ def main():
     if blog:
         atomic(args.output / "BLOG_DRAFT.md", blog)
     print(json.dumps({key: summary[key] for key in ("fixture", "core_pairing", "coverage_cells", "metric_rows", "measured_contrasts", "figures")}, ensure_ascii=False))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--core", type=Path, default=STUDY / "runs/paired_core")
+    parser.add_argument("--core-analysis", type=Path, help="Use separately pinned analysis directories for core encoders")
+    parser.add_argument("--core-input", type=Path, default=STUDY / "corpus/archive-v2/records.jsonl")
+    parser.add_argument("--output", type=Path, default=STUDY / "report")
+    parser.add_argument("--retrieval-probe", type=Path, default=STUDY / "runs/craftax_retrieval_probe")
+    parser.add_argument("--extra", action="append", default=[], metavar="NAME=RUN_DIRECTORY[@ANALYSIS_DIRECTORY]")
+    parser.add_argument("--fixture", action="store_true", help="produce only a marked QA report beneath /tmp")
+    args = parser.parse_args()
+    if os.environ.get("CARL_CAMPAIGN_MAX_USD") != "0":
+        parser.error("The report requires CARL_CAMPAIGN_MAX_USD=0")
+    if args.fixture and not args.output.resolve().is_relative_to(Path("/tmp")):
+        parser.error("Fixture reports must be confined to /tmp")
+    if args.fixture and not args.core.resolve().is_relative_to(Path("/tmp")):
+        parser.error("Fixture inputs must be confined to /tmp")
+    args.output.mkdir(parents=True, exist_ok=True)
+    with FileLock(args.output / ".trajectory_report.lock", timeout=50):
+        build(args)
 
 
 if __name__ == "__main__":
