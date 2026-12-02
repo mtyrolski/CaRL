@@ -190,6 +190,7 @@
     independent_outcome:'Check independent execution',budget_stop:'Stop at the inference budget'};
   const active = ['running','starting','verifying'];
   const pollMs = 3000;
+  let linkedRun = new URLSearchParams(location.search).get('run');
   let feed = null, reachable = false, picked = '', phase = 'search', follow = true, cursor = null, optionsKey = '', pinned = null;
   let atlas = null, atlasRetry = 0, atlasLoading = false, inspectGlyphs = false, drawnScene = '', sceneVersion = 0;
   const sprites = new Map(), tileSize = 16;
@@ -474,12 +475,14 @@
   }
   function draw() {
     const runs = feed?.runs || [];
+    if (linkedRun && linkedRun !== picked && runs.some(run => run.id === linkedRun)) switchRun(linkedRun);
     if (!getRun() && runs.length) switchRun((runs.find(run => run.status === 'running') || runs.find(run => active.includes(run.status)) || runs[0]).id);
     const run = getRun();
     const updates = feed?.updated_at ? `Last feed update ${time(feed.updated_at)} Warsaw time` : '';
     const feedState = !reachable ? feed ? 'Feed unavailable · showing last recorded snapshot' : 'Waiting for the local campaign feed' :
       stale() ? 'Feed snapshot is out of date' : `${runs.filter(r => active.includes(r.status)).length} active or verifying`;
-    setText('feed-status', present([feedState, updates]));
+    const linkedStatus = reachable && linkedRun && linkedRun !== picked ? 'Linked run is outside the current feed' : '';
+    setText('feed-status', present([feedState, updates, linkedStatus]));
     $('feed-status').dataset.tone = !reachable || stale() ? 'warn' : 'ok';
     show('empty-run', reachable && !run);
     show('viewer', !!run);
@@ -541,7 +544,14 @@
     draw();
     window.setTimeout(poll,pollMs);
   }
-  $('run-select').addEventListener('change', event => { switchRun(event.target.value); draw(); });
+  $('run-select').addEventListener('change', event => {
+    linkedRun = event.target.value;
+    const address = new URL(location.href);
+    address.searchParams.set('run', linkedRun);
+    history.replaceState(null, '', address);
+    switchRun(linkedRun);
+    draw();
+  });
   for (const key of ['search','live']) $(key).addEventListener('click', () => {
     phase = key;
     cursor = null;
