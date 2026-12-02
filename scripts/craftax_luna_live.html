@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="en-GB">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Craftax live runs</title>
+<style>
+  :root { color-scheme:dark; --bg:#13191c; --panel:#1a2226; --inset:#101719; --border:#39494d; --text:#edf3f0;
+          --muted:#aebdc1; --mint:#b1dac8; --sand:#e7c88d; --lilac:#c9c1e8; --rose:#edb3af }
+  * { box-sizing:border-box }
+  [hidden] { display:none !important }
+  body { margin:0; background:var(--bg); color:var(--text); font:1rem/1.5 system-ui,sans-serif }
+  main { max-width:76rem; margin:auto; padding:2rem clamp(1rem,4vw,3rem) 4rem }
+  nav, .row, .buttons, .badges { display:flex; flex-wrap:wrap; align-items:center; gap:.55rem .85rem }
+  nav { gap:.7rem 1.15rem }
+  a { color:var(--mint); text-underline-offset:.2em }
+  h1 { font-size:clamp(2.45rem,6.6vw,4.35rem); letter-spacing:-.06em; line-height:1; margin:1.3rem 0 .45rem }
+  h2 { font-size:clamp(1.2rem,4vw,1.55rem); line-height:1.2; margin:.05rem 0 .7rem }
+  h3 { font-size:.94rem; margin:0 0 .35rem; color:var(--muted) }
+  p { margin:.3rem 0 .7rem; overflow-wrap:anywhere }
+  .muted, .meta { color:var(--muted) }
+  .meta { font-size:.9rem }
+  .feed { margin:.75rem 0 1.35rem; font-size:.9rem; color:var(--muted) }
+  .feed[data-tone="warn"] { color:var(--sand) }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:.8rem; min-width:0; padding:clamp(.85rem,2.4vw,1.35rem) }
+  .run-top { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,2fr); align-items:start; gap:1rem }
+  label { display:block; font-size:.92rem; color:var(--muted); font-weight:650 }
+  button,select { color:var(--text); font:inherit; border:1px solid var(--border); border-radius:.45rem; background:#243035; padding:.48rem .7rem; min-height:2.6rem }
+  button { cursor:pointer; font-weight:650 }
+  button:disabled { cursor:default; opacity:.5 }
+  button[aria-pressed="true"] { background:var(--mint); color:#172a25; border-color:var(--mint) }
+  button:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible { outline:2px solid var(--mint); outline-offset:3px }
+  select { appearance:none; width:100%; margin-top:.3rem; padding-right:2rem;
+           background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+           background-position:calc(100% - 1rem) 54%,calc(100% - .7rem) 54%; background-repeat:no-repeat; background-size:.3rem .3rem }
+  .pill { font-size:.88rem; font-weight:700; border:1px solid var(--border); border-radius:999px; padding:.13rem .62rem; color:var(--muted) }
+  .pill[data-state="running"], .pill[data-state="verified"] { color:var(--mint) }
+  .pill[data-state="starting"], .pill[data-state="verifying"] { color:var(--lilac) }
+  .pill[data-state="interrupted"], .pill[data-state="stale"] { color:var(--sand) }
+  .run-meta { margin:.6rem 0 0 }
+  .metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.45rem; margin:0 }
+  .metrics div { min-width:0; padding:.45rem .55rem; background:var(--inset); border:1px solid var(--border); border-radius:.48rem }
+  .metrics dt { color:var(--muted); font-size:.88rem; line-height:1.23 }
+  .metrics dd { margin:.2rem 0 0; color:var(--mint); font-weight:750; font-size:clamp(1.05rem,3vw,1.4rem); font-variant-numeric:tabular-nums }
+  .transport { display:grid; gap:.7rem; margin:1rem 0 }
+  .transport .row { justify-content:space-between }
+  .scrub-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:.55rem .85rem }
+  .slider { display:block; width:100%; margin:.25rem 0; accent-color:var(--mint) }
+  .transport p { margin:0 }
+  #frame-status { color:var(--text); font-size:1.12rem }
+  .detail { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; gap:1rem }
+  .crop { margin:.7rem 0 .85rem; padding:.65rem; background:#10191a; border:1px solid #354449; border-radius:.6rem;
+          overflow:auto; min-width:0; font:650 clamp(.82rem,2.5vw,1.3rem)/1.53 ui-monospace,SFMono-Regular,Consolas,monospace;
+          letter-spacing:.12em; color:var(--mint); text-align:center; font-variant-ligatures:none }
+  .crop-row { display:block; white-space:pre }
+  .observation-toggles button { min-height:2.1rem; padding:.3rem .6rem; font-size:.88rem }
+  .sprite-view { margin:.75rem 0 .85rem }
+  .sprite-view canvas { display:block; width:100%; height:auto; background:#0d1416; border:1px solid #354449; border-radius:.6rem;
+          image-rendering:pixelated }
+  .sprite-view figcaption { margin-top:.45rem; color:var(--muted); font-size:.88rem }
+  .phase-description { padding:.7rem .8rem; border:1px solid var(--border); border-radius:.5rem; background:var(--inset); margin:.6rem 0 }
+  .phase-description p { margin:0 }
+  .phase-description p + p { margin-top:.3rem }
+  .tests { display:grid; gap:.3rem; padding:0; margin:.3rem 0 .65rem; list-style:none }
+  .tests li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.2rem .55rem; background:var(--inset);
+          padding:.34rem .5rem; border-radius:.36rem; font-size:.91rem }
+  .tests li span { color:var(--muted); text-align:right }
+  .glyph-dark { color:#71858a }
+  .glyph-water { color:#9cb9eb }
+  .glyph-terrain { color:#b8c2bd }
+  .glyph-player { color:#f9e091; background:#384947 }
+  .badges { gap:.3rem .4rem; margin:0 }
+  .badge { background:#28353a; border-radius:.35rem; padding:.15rem .4rem; font-size:.9rem; overflow-wrap:anywhere }
+  .badge strong { margin-left:.25em; color:var(--mint); font-variant-numeric:tabular-nums }
+  .block { margin:.85rem 0; border-top:1px solid var(--border); padding-top:.7rem }
+  .badge.executed { background:#2b3d35; color:var(--mint) }
+  .badge.discarded { background:#41382c; color:var(--sand) }
+  .badge.action { font:600 .92rem/1.45 ui-monospace,monospace }
+  .proposals { margin:.25rem 0 0; padding-left:1.2rem; overflow-wrap:anywhere }
+  .proposals li + li { margin-top:.4rem }
+  .safety { border-left:3px solid var(--rose); background:#312426; padding:.4rem .65rem; border-radius:.26rem; color:#f3c6c1 }
+  .safety p { margin:0 }
+  .frame-title { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.4rem .65rem }
+  .frame-title h2 { margin:0 }
+  .queue { color:var(--lilac); font-variant-numeric:tabular-nums }
+  @media(max-width:48rem) {
+    main { padding-top:1.15rem }
+    .run-top,.detail { grid-template-columns:1fr }
+    .metrics { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    .metrics div { display:flex; justify-content:space-between; gap:.4rem; align-items:center }
+    .metrics dd { margin:0 }
+  }
+  @media(max-width:28rem) {
+    .phase-group,.step-group { width:100% }
+    .phase-group button,.step-group button { flex:1 }
+    .scrub-row { grid-template-columns:1fr }
+  }
+</style>
+<main>
+  <nav aria-label="Research pages"><a href="../craftax-progress/">Campaign route</a><a href="../craftax-replays/">Replay studio</a><a href="../craftax-search/">Search graph</a><a href="feed.json">Public feed JSON</a></nav>
+  <h1>Craftax live runs</h1>
+  <p class="muted">Follow Luna’s speculative search and independent play as the campaign records them.</p>
+  <p class="feed" id="feed-status" role="status">Connecting to the local campaign feed…</p>
+  <section class="panel" id="empty-run" hidden><h2>No runs available</h2><p class="muted">Recorded runs will appear here as soon as the local feed lists them.</p></section>
+  <div id="viewer" hidden>
+    <section class="panel run-top" aria-label="Run selection and activity">
+      <div>
+        <label for="run-select">Run<select id="run-select"></select></label>
+        <div class="row run-meta"><span class="pill" id="run-status"></span><span class="meta" id="run-scope"></span></div>
+        <p class="meta" id="run-meta"></p>
+      </div>
+      <div>
+        <dl class="metrics" aria-label="Recorded totals">
+          <div><dt>Queue pops</dt><dd id="pops"></dd></div>
+          <div><dt>Search controls</dt><dd id="search-controls"></dd></div>
+          <div><dt>Independent controls</dt><dd id="live-controls"></dd></div>
+          <div><dt>Model requests</dt><dd id="requests"></dd></div>
+        </dl>
+        <p class="meta" id="run-accounting" hidden></p>
+      </div>
+    </section>
+    <section class="panel transport" aria-label="Trace navigation">
+      <div class="row">
+        <div class="buttons phase-group" aria-label="Trace phase" role="group">
+          <button type="button" id="search" aria-pressed="true">Search</button>
+          <button type="button" id="live" aria-pressed="false">Independent play</button>
+        </div>
+        <button type="button" id="follow" aria-pressed="true">Following latest</button>
+      </div>
+      <div class="scrub-row">
+        <div><label id="frame-status" for="scrub"></label><p class="meta" id="frame-window"></p><input class="slider" id="scrub" type="range" min="0" max="0" value="0"></div>
+        <div class="buttons step-group"><button type="button" id="prev">Previous event</button><button type="button" id="next">Next event</button></div>
+      </div>
+    </section>
+    <div class="detail">
+      <section class="panel" aria-labelledby="observation-title">
+        <div class="frame-title observation-toggles"><h2 id="observation-title">Public view before the batch</h2>
+          <button type="button" id="inspect-glyphs" aria-pressed="false" hidden>Inspect glyphs</button></div>
+        <p class="meta" id="view-meta"></p>
+        <figure class="sprite-view" id="sprite-panel" hidden>
+          <canvas id="scene" role="img" aria-label="Sprite view of Luna’s public observation"></canvas>
+          <figcaption>Sprite view of Luna’s public observation. Native sprites represent the recorded terrain glyphs.</figcaption>
+        </figure>
+        <pre class="crop" id="crop" aria-label="Recorded public map crop"></pre>
+        <div id="view-details">
+          <div class="badges" id="hud" aria-label="Recorded vitals"></div>
+          <div class="block" id="entity-panel"><h3>Visible entities</h3><div class="badges" id="entities"></div></div>
+          <div class="block" id="inventory-panel"><h3>Inventory in this view</h3><div class="badges" id="inventory"></div></div>
+        </div>
+      </section>
+      <section class="panel" aria-labelledby="event-title">
+        <div class="frame-title"><h2 id="event-title">What Luna is doing</h2><span class="meta queue" id="queue"></span></div>
+        <p class="meta" id="event-meta"></p>
+        <div class="phase-description"><p id="phase-description"></p><p class="meta" id="plan-scope"></p></div>
+        <div class="block" id="intent-panel"><h3>Intent</h3><p id="intent"></p></div>
+        <div class="block" id="proposals-panel"><h3>Proposed intents</h3><ul class="proposals" id="proposals"></ul></div>
+        <div class="block" id="conditions-panel" hidden>
+          <div id="effect-section"><h3>Completion conditions</h3><ul class="tests" id="effects"></ul></div>
+          <div id="preserve-section"><h3>Preserve while acting</h3><ul class="tests" id="preserve"></ul></div>
+        </div>
+        <div class="block" id="actions-panel">
+          <h3>Controller requested</h3><div class="badges" id="requested"></div>
+          <h3 style="margin-top:.7rem">Simulator executed</h3><div class="badges" id="executed"></div>
+          <p class="meta" id="discarded"></p>
+        </div>
+        <div class="block" id="after-panel"><h3>Recorded endpoint</h3><p id="after"></p></div>
+        <div class="block" id="progress-panel" hidden><h3>Observed progress</h3><ul class="tests" id="progress"></ul></div>
+        <div class="block" id="stop-panel"><h3 id="stop-label">Stop reason</h3><p id="stop"></p></div>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const number = new Intl.NumberFormat('en-GB', {maximumFractionDigits: 3});
+  const money = new Intl.NumberFormat('en-GB', {style:'currency', currency:'USD', currencyDisplay:'code', maximumFractionDigits:9});
+  const clock = new Intl.DateTimeFormat('en-GB', {timeStyle:'medium', timeZone:'Europe/Warsaw'});
+  const states = {running:'Live',starting:'Starting',verifying:'Verifying',verified:'Verified',finished:'Finished · proof pending',interrupted:'Interrupted'};
+  const origins = {ordinary_reset:'Ordinary reset',ordinary_reset_continuation:'Continued from the ordinary-reset run',
+    restored:'Restored development',calibration:'Calibration'};
+  const floors = ['Overworld','Dungeon','Gnomish Mines','Sewers','Vaults','Troll Mines','Fire Realm','Ice Realm','Graveyard'];
+  const phases = {search:'Speculative search',live:'Independent play'};
+  const directions = {U:'up',D:'down',L:'left',R:'right'};
+  const arrows = {U:'↑',D:'↓',L:'←',R:'→'};
+  const names = {seen:'Known cells',boss:'Boss strikes',kills:'Qualifying defeats',at:'Position',floor:'Floor',
+    str:'Strength',dex:'Dexterity',int:'Intelligence',xp:'Experience',gate:'Ladder gate'};
+  const eventNames = {action:'Controller action batch',queue_pop:'Select a queued search branch',generation:'Generate candidate intents',
+    full_search_trial:'Check the speculative intent',independent_intent:'Assign an intent for independent play',
+    independent_outcome:'Check independent execution',budget_stop:'Stop at the inference budget'};
+  const active = ['running','starting','verifying'];
+  const pollMs = 3000;
+  let feed = null, reachable = false, picked = '', phase = 'search', follow = true, cursor = null, optionsKey = '', pinned = null;
+  let atlas = null, atlasRetry = 0, atlasLoading = false, inspectGlyphs = false, drawnScene = '', sceneVersion = 0;
+  const sprites = new Map(), tileSize = 16;
+
+  function node(tag, value = '', className = '') {
+    const item = document.createElement(tag);
+    item.textContent = value;
+    if (className) item.className = className;
+    return item;
+  }
+  function human(value) {
+    return typeof value === 'string' ? value.replace(/[_-]+/g, ' ').trim() : '';
+  }
+  function title(value) {
+    const label = human(value);
+    return label ? label[0].toUpperCase() + label.slice(1) : '';
+  }
+  function numeric(value) { return Number.isFinite(value) ? number.format(value) : '—'; }
+  function time(value) {
+    const instant = Date.parse(value);
+    return Number.isFinite(instant) ? clock.format(instant) : '—';
+  }
+  function floor(value) { return Number.isInteger(value) ? `Floor ${value}${floors[value] ? ` · ${floors[value]}` : ''}` : ''; }
+  function coordinates(value) { return Array.isArray(value) && value.length === 2 ? `Row ${value[0]}, column ${value[1]}` : ''; }
+  function present(values) { return values.filter(v => v !== '').join(' · '); }
+  function list(value) { return Array.isArray(value) ? value : []; }
+  function getRun() { return feed?.runs.find(run => run.id === picked); }
+  function frames(run = getRun()) {
+    const recent = list(run?.branches?.[phase]);
+    return !follow && pinned && !recent.some(frame => frame.index === pinned.frame.index)
+      ? [pinned.frame,...recent].sort((a,b) => a.index - b.index) : recent;
+  }
+  function currentSlot(items) {
+    if (!items.length) return -1;
+    if (follow || cursor === null) return items.length - 1;
+    const exact = items.findIndex(frame => frame.index === cursor);
+    if (exact >= 0) return exact;
+    const next = items.findIndex(frame => frame.index > cursor);
+    return next < 0 ? items.length - 1 : Math.max(0, next - 1);
+  }
+  function stale() {
+    const stamp = Date.parse(feed?.updated_at);
+    return Number.isFinite(stamp) && Date.now() - stamp > 60000;
+  }
+  function reportedState(run) {
+    return active.includes(run.status) && (!reachable || stale())
+      ? {css:'stale',text:`${states[run.status]} at last check`}
+      : {css:run.status,text:states[run.status] || title(run.status) || 'Unknown'};
+  }
+  function switchRun(id) {
+    picked = id;
+    phase = list(getRun()?.branches?.live).length ? 'live' : 'search';
+    follow = true;
+    cursor = null;
+    pinned = null;
+  }
+  function updateOptions(runs) {
+    const rows = runs.map(run => [run.id, `${run.name || run.id} · ${reportedState(run).text}`]);
+    const key = JSON.stringify(rows);
+    if (key !== optionsKey) {
+      $('run-select').replaceChildren(...rows.map(([id,label]) => new Option(label,id)));
+      optionsKey = key;
+    }
+    $('run-select').value = picked;
+  }
+  function setText(id, value) { if ($(id).textContent !== value) $(id).textContent = value; }
+  function show(id, visible) { $(id).hidden = !visible; }
+  function fields(id, data) {
+    const entries = Object.entries(data && typeof data === 'object' && !Array.isArray(data) ? data : {});
+    $(id).replaceChildren(...entries.filter(([,v]) => typeof v === 'string' || Number.isFinite(v)).map(([key,v]) => {
+      const badge = node('span', title(key), 'badge');
+      badge.append(node('strong', Number.isFinite(v) ? numeric(v) : v));
+      return badge;
+    }));
+  }
+  function actions(id, items) {
+    const labels = list(items).filter(value => typeof value === 'string');
+    $(id).replaceChildren(...(labels.length ? labels.map(label => node('span',label,`badge action ${id}`)) : [node('span','—','muted')]));
+  }
+  function entityLabel(entity) {
+    if (typeof entity === 'string') return title(entity);
+    const name = list(entity)[0] || entity?.name || entity?.kind;
+    const at = Array.isArray(entity) ? entity.slice(1,3) : entity?.at;
+    return present([title(name), Array.isArray(at) && at.length === 2 ? `[${at.join(', ')}]` : '']);
+  }
+  function loadSprite(path) {
+    if (typeof path !== 'string') return Promise.resolve(null);
+    const url = new URL(path, window.location.href);
+    if (url.origin !== window.location.origin || !/^https?:$/.test(url.protocol)) return Promise.resolve(null);
+    if (!sprites.has(url.href)) sprites.set(url.href,new Promise(resolve => {
+      const sprite = new Image();
+      sprite.onload = () => resolve(sprite);
+      sprite.onerror = () => resolve(null);
+      sprite.src = url.href;
+    }));
+    return sprites.get(url.href);
+  }
+  function drawSprites(view, rows, terrain) {
+    const key = JSON.stringify([view.floor, rows, view.position, view.face, view.items, view.visible_entities]);
+    if (drawnScene === key) return;
+    drawnScene = key;
+    const version = ++sceneVersion;
+    const canvas = $('scene'), context = canvas.getContext('2d');
+    if (!context) return;
+    const width = Math.max(...rows.map(line => [...line].length)), height = rows.length;
+    canvas.width = width * tileSize;
+    canvas.height = height * tileSize;
+    context.imageSmoothingEnabled = false;
+    context.fillStyle = '#0d1416';
+    context.fillRect(0,0,canvas.width,canvas.height);
+    const cy = Math.floor(height / 2), cx = Math.floor(width / 2);
+    const known = (y,x) => (rows[y]?.[x] ?? '?').trim() && rows[y][x] !== '?';
+    const tiles = [];
+    for (const [y,line] of rows.entries()) for (const [x,glyph] of [...line].entries()) {
+      if (known(y,x)) tiles.push({y,x,path:(!atlas.items?.[glyph] && terrain[glyph]) || terrain['.'],layer:'terrain',glyph});
+    }
+    if (Array.isArray(view.position)) for (const item of list(view.items)) {
+      if (!Array.isArray(item) || item.length !== 3 || !atlas.items?.[item[2]]) continue;
+      const y = item[0] - view.position[0] + cy, x = item[1] - view.position[1] + cx;
+      if (known(y,x)) tiles.push({y,x,path:atlas.items[item[2]],layer:'item',glyph:item[2]});
+    }
+    if (Array.isArray(view.position)) for (const entity of list(view.visible_entities)) {
+      const name = list(entity)[0] || entity?.name || entity?.kind;
+      const point = Array.isArray(entity) ? entity.slice(1,3) : entity?.at;
+      if (!name || !Array.isArray(point) || point.length !== 2) continue;
+      const y = point[0] - view.position[0] + cy, x = point[1] - view.position[1] + cx;
+      if (known(y,x)) {
+        const key = String(name).toLowerCase();
+        tiles.push({y,x,path:atlas?.entities?.[name] || atlas?.entities?.[key] || atlas?.entities?.[key.replaceAll(' ','_')],layer:'entity'});
+      }
+    }
+    const face = String(view.face || '').toUpperCase()[0];
+    if (known(cy,cx)) tiles.push({y:cy,x:cx,path:atlas.player?.[face],layer:'player',glyph:arrows[face] || '•'});
+    Promise.all(tiles.map(tile => loadSprite(tile.path))).then(images => {
+      if (sceneVersion !== version) return;
+      tiles.forEach((tile,i) => {
+        const px = tile.x * tileSize, py = tile.y * tileSize;
+        if (images[i]) context.drawImage(images[i],px,py,tileSize,tileSize);
+        else if (tile.layer === 'terrain') {
+          context.fillStyle = tile.glyph === '~' ? '#3d617c' : tile.glyph === '#' ? '#303744' : '#26393b';
+          context.fillRect(px,py,tileSize,tileSize);
+        } else if (tile.layer === 'player') {
+          context.fillStyle = '#fae192';
+          context.font = '12px sans-serif';
+          context.fillText(tile.glyph,px + 3,py + 12);
+        } else {
+          context.fillStyle = '#e7c88d';
+          context.fillRect(px + 6,py + 6,4,4);
+        }
+      });
+    });
+  }
+  async function loadAtlas() {
+    if (atlas || atlasLoading || Date.now() < atlasRetry) return;
+    atlasLoading = true;
+    try {
+      const reply = await fetch('./sprite-atlas.json',{cache:'force-cache',signal:AbortSignal.timeout(6000)});
+      if (!reply.ok) throw new Error('Sprite atlas unavailable');
+      const data = await reply.json();
+      if (!data.terrain || !data.player) throw new Error('Sprite atlas unavailable');
+      atlas = data;
+      draw();
+    } catch { atlasRetry = Date.now() + 12000; }
+    finally { atlasLoading = false; }
+  }
+  function drawCrop(observation) {
+    const crop = list(observation?.crop).filter(row => typeof row === 'string' && row.length);
+    const terrain = atlas?.terrain?.[observation?.floor];
+    const spriteAvailable = !!terrain && crop.length > 0;
+    const showSprites = spriteAvailable && !inspectGlyphs;
+    show('sprite-panel', showSprites);
+    show('inspect-glyphs', spriteAvailable);
+    $('inspect-glyphs').setAttribute('aria-pressed',String(inspectGlyphs));
+    setText('inspect-glyphs', inspectGlyphs ? 'Show sprites' : 'Inspect glyphs');
+    show('crop', crop.length > 0 && !showSprites);
+    show('view-details', crop.length > 0);
+    if (showSprites) drawSprites(observation,crop,terrain);
+    $('crop').replaceChildren();
+    for (const [y,line] of crop.entries()) {
+      const row = node('span','','crop-row');
+      for (const [x,glyph] of [...line].entries()) {
+        const colour = y === Math.floor(crop.length / 2) && x === Math.floor(line.length / 2) ? 'glyph-player' :
+          glyph === '?' ? 'glyph-dark' : glyph === '~' ? 'glyph-water' : '#.'.includes(glyph) ? 'glyph-terrain' : '';
+        row.append(node('span',glyph,colour));
+      }
+      $('crop').append(row);
+    }
+    fields('hud', observation?.hud);
+    fields('inventory', observation?.inventory);
+    $('entities').replaceChildren(...list(observation?.visible_entities).map(entityLabel).filter(Boolean).map(label => node('span',label,'badge')));
+    show('entity-panel', $('entities').childElementCount > 0);
+    show('inventory-panel', $('inventory').childElementCount > 0);
+  }
+  function metricValue(field, value) {
+    if (field === 'at' && Number.isInteger(value) && value >= 0) return `[${Math.floor(value / 100)}, ${value % 100}]`;
+    return numeric(value);
+  }
+  function valueChange(field, before, after) {
+    if (Number.isFinite(before[field]) && Number.isFinite(after[field])) {
+      return `${metricValue(field,before[field])} → ${metricValue(field,after[field])}`;
+    }
+    if (Number.isFinite(after[field])) return `After ${metricValue(field,after[field])}`;
+    return Number.isFinite(before[field]) ? `Before ${metricValue(field,before[field])}` : '';
+  }
+  function checkedMetrics(event) {
+    const here = event?.view, end = event?.after;
+    const before = {...(here?.hud || {}),...(here?.inventory || {}),...(here?.progress || {}),floor:here?.floor};
+    const after = {...(end?.metrics || {}),floor:end?.floor,health:end?.health ?? end?.metrics?.health};
+    if (Array.isArray(here?.position)) before.at = 100 * here.position[0] + here.position[1];
+    if (Array.isArray(end?.position)) after.at = 100 * end.position[0] + end.position[1];
+    const typed = list(event?.effects).concat(list(event?.preserve));
+    const named = new Set(typed.map(row => row?.field));
+    for (const [id,kind] of [['effects','effect'],['preserve','preserve']]) {
+      const rows = list(event?.[id]).filter(row => typeof row?.field === 'string' && Number.isFinite(row.value));
+      $(id).replaceChildren(...rows.map(({field,value}) => {
+        const test = kind === 'effect' && ['floor','at'].includes(field) ? '=' : '≥';
+        const item = node('li');
+        item.append(node('b',`${names[field] || title(field)} ${test} ${metricValue(field,value)}`),node('span',valueChange(field,before,after)));
+        return item;
+      }));
+      show(`${kind}-section`,rows.length > 0);
+    }
+    show('conditions-panel',$('effects').childElementCount + $('preserve').childElementCount > 0);
+    const relevant = ['seen','kills','boss','wood','stone','pickaxe','sword','arrows','torches','health','food','drink'];
+    $('progress').replaceChildren(...relevant.filter(field => !named.has(field) && Number.isFinite(before[field]) && Number.isFinite(after[field])
+      && before[field] !== after[field]).map(field => {
+      const item = node('li');
+      item.append(node('b',names[field] || title(field)),node('span',valueChange(field,before,after)));
+      return item;
+    }));
+    show('progress-panel',$('progress').childElementCount > 0);
+  }
+  function scopeExplanation(run) {
+    if (run.origin === 'ordinary_reset') return 'A full-plan win requires a completed independent playthrough from this reset and a native replay that verifies the result.';
+    if (run.origin === 'ordinary_reset_continuation') return 'This segment follows an actual ordinary reset. A full fixed plan requires a fresh, verified independent execution from that reset.';
+    if (run.origin === 'calibration') return 'Calibration records outcomes for the assigned intents and controller.';
+    if (run.origin === 'restored') return 'This run measures the restored segment. Full-plan evidence uses a verified independent execution from an ordinary reset.';
+    return 'Full-plan evidence requires independent completion from an ordinary reset and native verification.';
+  }
+  function drawEvent(items, slot) {
+    const event = items[slot];
+    const previous = items.slice(0, slot + 1).reverse().find(frame => frame.view) || (pinned && pinned.frame === event ? pinned.observation : null);
+    const view = previous?.view;
+    const prior = view && previous !== event ? `Last available view in this phase, before event ${numeric(previous.index + 1)}` : '';
+    setText('view-meta', view ? present([prior, `Tick ${numeric(view.tick)}`, floor(view.floor), coordinates(view.position),
+      view.face ? `Facing ${directions[view.face] || human(view.face).toLowerCase()}` : '',
+      view.floor === 8 && typeof view.boss_vulnerable === 'boolean' ? `Necromancer ${view.boss_vulnerable ? 'exposed' : 'shielded'}` : '',
+      view.floor !== 8 && typeof view.gate_open === 'boolean' ? `Ladder gate ${view.gate_open ? 'open' : 'closed'}` : '']) : 'No public view has been recorded at or before this event.');
+    drawCrop(view);
+    setText('event-meta', event ? present([phases[phase], eventNames[event.type] || title(event.type)]) : phases[phase]);
+    $('event-meta').dataset.traceIndex = event ? String(event.index) : '';
+    setText('phase-description',phase === 'search' ? 'Luna’s generator proposes intents. The controller selects actions to test them on speculative branches, ranked by relative scale and value.' :
+      'Luna’s controller executes selected intents from current observations on a separate transition stream. These controls belong to the independently played path.');
+    setText('plan-scope',scopeExplanation(getRun()));
+    const priority = list(event?.priority);
+    setText('queue', present([priority.length === 2 ? `u ${numeric(priority[0])} · V ${numeric(priority[1])}` : '',
+      Number.isFinite(event?.depth) ? `Depth ${numeric(event.depth)}` : '',
+      Number.isFinite(event?.queue_remaining) ? `${numeric(event.queue_remaining)} queued` : '']));
+    const intent = event?.intent;
+    show('intent-panel', typeof intent === 'string' && intent !== '');
+    setText('intent', intent || '');
+    const options = list(event?.options).map(option => typeof option === 'string' ? option : option?.instruction || option?.intent?.instruction || option?.intent)
+      .filter(option => typeof option === 'string' && option.trim());
+    show('proposals-panel', options.some(option => option !== intent));
+    $('proposals').replaceChildren(...options.map(option => node('li',option)));
+    const hasActions = list(event?.requested).length > 0 || list(event?.executed).length > 0 || Number.isFinite(event?.discarded_count) && event.discarded_count > 0;
+    show('actions-panel', hasActions);
+    actions('requested', event?.requested);
+    actions('executed', event?.executed);
+    setText('discarded', Number.isFinite(event?.discarded_count) ? `${numeric(event.discarded_count)} discarded` : 'Discard count unavailable');
+    const end = event?.after;
+    show('after-panel', !!end);
+    setText('after', end ? present([Number.isFinite(end.tick) ? `Tick ${numeric(end.tick)}` : '', floor(end.floor), coordinates(end.position),
+      Number.isFinite(end.health) ? `Health ${numeric(end.health)}` : '']) : '');
+    const stop = human(event?.stop);
+    const safety = /preserv|danger|safety|threat|damage|hostile|contact|interrupt/i.test(stop);
+    show('stop-panel', !!stop);
+    $('stop-panel').classList.toggle('safety', safety);
+    setText('stop-label', safety ? 'Safety stop' : 'Stop reason');
+    setText('stop', title(stop));
+    checkedMetrics(event);
+  }
+  function draw() {
+    const runs = feed?.runs || [];
+    if (!getRun() && runs.length) switchRun((runs.find(run => run.status === 'running') || runs.find(run => active.includes(run.status)) || runs[0]).id);
+    const run = getRun();
+    const updates = feed?.updated_at ? `Last feed update ${time(feed.updated_at)} Warsaw time` : '';
+    const feedState = !reachable ? feed ? 'Feed unavailable · showing last recorded snapshot' : 'Waiting for the local campaign feed' :
+      stale() ? 'Feed snapshot is out of date' : `${runs.filter(r => active.includes(r.status)).length} active or verifying`;
+    setText('feed-status', present([feedState, updates]));
+    $('feed-status').dataset.tone = !reachable || stale() ? 'warn' : 'ok';
+    show('empty-run', reachable && !run);
+    show('viewer', !!run);
+    if (!run) return;
+    updateOptions(runs);
+    const state = reportedState(run);
+    $('run-status').dataset.state = state.css;
+    setText('run-status', state.text);
+    setText('run-scope', present([origins[run.origin] || '', run.scope || '']));
+    const method = title(run.method);
+    const repeatsName = run.name && human(run.method).toLowerCase().includes(human(run.name).toLowerCase());
+    setText('run-meta', present([run.model || '', repeatsName ? '' : method, run.seed == null ? '' : `Seed ${run.seed}`,
+      run.updated_at ? `Latest run record ${time(run.updated_at)}` : '']));
+    for (const [id,key] of [['pops','pops'],['search-controls','search_controls'],['live-controls','live_controls'],['requests','requests']]) {
+      setText(id,numeric(run.counters?.[key]));
+    }
+    const accounting = present([run.outcome ? title(run.outcome) : '', Number.isFinite(run.cost_usd) ? `${money.format(run.cost_usd)} recorded` : '']);
+    show('run-accounting', !!accounting);
+    setText('run-accounting', accounting);
+    for (const key of ['search','live']) $(key).setAttribute('aria-pressed',String(phase === key));
+    $('follow').setAttribute('aria-pressed', String(follow));
+    setText('follow', follow ? 'Following latest' : 'Follow latest');
+    $('follow').setAttribute('aria-label', follow ? 'Pause live following' : 'Follow the latest event');
+    const items = frames(run), slot = currentSlot(items);
+    $('scrub').max = String(Math.max(0, items.length - 1));
+    $('scrub').value = String(Math.max(0, slot));
+    $('scrub').disabled = items.length < 2;
+    $('prev').disabled = slot < 1;
+    $('next').disabled = slot < 0 || slot >= items.length - 1;
+    const recent = list(run.branches?.[phase]);
+    const current = items[slot];
+    const cursorLabel = current ? `Trace event ${numeric(current.index + 1)}${follow ? '' : ' · paused'}` : `${phases[phase]} · no recorded events`;
+    setText('frame-status',cursorLabel);
+    setText('frame-window',recent.length ? `${numeric(recent.length)} recent events shown${items.length > recent.length ? ' · paused event retained' : ''}` : '');
+    $('scrub').setAttribute('aria-valuetext', current ? `${cursorLabel}, ${numeric(slot + 1)} of ${numeric(items.length)} visible events` : cursorLabel);
+    drawEvent(items, slot);
+  }
+  function seek(slot) {
+    const items = frames();
+    if (slot < 0 || slot >= items.length) return;
+    follow = false;
+    const frame = items[slot];
+    cursor = frame.index;
+    const observation = items.slice(0,slot + 1).reverse().find(row => row.view) || (pinned?.frame === frame ? pinned.observation : null);
+    pinned = {frame,observation};
+    draw();
+  }
+  async function poll() {
+    void loadAtlas();
+    try {
+      const reply = await fetch('./feed.json', {cache:'no-store', signal:AbortSignal.timeout(6000)});
+      if (!reply.ok) throw new Error('Public feed unavailable');
+      const data = await reply.json();
+      if (!Array.isArray(data.runs)) throw new Error('Invalid run list');
+      feed = {updated_at:data.updated_at, runs:data.runs.filter(run => typeof run?.id === 'string').map(run => ({...run,
+        branches:Object.fromEntries(['search','live'].map(key => [key, list(run.branches?.[key]).filter(frame => Number.isInteger(frame?.index)).sort((a,b) => a.index - b.index)]))}))};
+      reachable = true;
+    } catch { reachable = false; }
+    draw();
+    window.setTimeout(poll,pollMs);
+  }
+  $('run-select').addEventListener('change', event => { switchRun(event.target.value); draw(); });
+  for (const key of ['search','live']) $(key).addEventListener('click', () => {
+    phase = key;
+    cursor = null;
+    pinned = null;
+    if (!follow && frames().length) seek(frames().length - 1); else draw();
+  });
+  $('follow').addEventListener('click', () => {
+    if (follow && frames().length) seek(currentSlot(frames()));
+    else {
+      follow = !follow;
+      cursor = null;
+      pinned = null;
+      draw();
+    }
+  });
+  $('scrub').addEventListener('input', event => seek(Number(event.target.value)));
+  $('inspect-glyphs').addEventListener('click', () => { inspectGlyphs = !inspectGlyphs; draw(); });
+  $('prev').addEventListener('click', () => seek(currentSlot(frames()) - 1));
+  $('next').addEventListener('click', () => seek(currentSlot(frames()) + 1));
+  poll();
+})();
+</script>
+</html>
