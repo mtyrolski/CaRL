@@ -170,6 +170,8 @@ class CachedOpenAI:
         transport: "ModelSettings | None" = None,
         client_factory: ClientFactory | None = None,
         preview_only: bool = False,
+        ledger: CampaignLedger | None = None,
+        meter_replay: bool = True,
     ) -> None:
         if provider not in {"openai", "replay", "mock"}:
             raise ValueError("provider must be openai, replay or mock")
@@ -181,7 +183,8 @@ class CachedOpenAI:
             raise ValueError("Supply a client or a client factory")
         self.provider = provider
         self.preview_only = preview_only
-        self.ledger = _campaign_ledger() if provider in {"openai", "replay"} and not preview_only else None
+        needs_ledger = provider == "openai" or (provider == "replay" and meter_replay)
+        self.ledger = (ledger or _campaign_ledger()) if needs_ledger and not preview_only else None
         self.stage = campaign_stage()
         self.budget_tag = os.environ.get("CARL_CAMPAIGN_TAG", "")
         self.cache_root = Path(cache_dir)
